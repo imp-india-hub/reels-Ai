@@ -76,7 +76,7 @@ export const AppPasswordGate: React.FC<AppPasswordGateProps> = ({
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-12">
+    <div className="flex min-h-screen items-start justify-center bg-slate-50 px-4 pt-10 pb-20 sm:items-center sm:py-12">
       <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-7 shadow-xs">
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-900 text-white">
@@ -286,7 +286,7 @@ export const ChangeAppPasswordModal: React.FC<ChangeAppPasswordModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 px-4">
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-slate-900/45 px-4 pt-12 sm:items-center sm:pt-0">
       <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
         <div className="flex items-start justify-between gap-3">
           <div>
