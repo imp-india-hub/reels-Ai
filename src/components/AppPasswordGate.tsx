@@ -6,6 +6,8 @@ export type AppAuthMode = 'env' | 'claimed' | 'setup_required';
 
 interface AppPasswordGateProps {
   mode: AppAuthMode;
+  statusError?: string | null;
+  onRetryStatus?: () => void;
   onUnlocked: (token: string, nextMode: AppAuthMode) => void;
   onBackHome?: () => void;
   onOpenPrivacy?: () => void;
@@ -13,6 +15,8 @@ interface AppPasswordGateProps {
 
 export const AppPasswordGate: React.FC<AppPasswordGateProps> = ({
   mode,
+  statusError,
+  onRetryStatus,
   onUnlocked,
   onBackHome,
   onOpenPrivacy,
@@ -76,28 +80,53 @@ export const AppPasswordGate: React.FC<AppPasswordGateProps> = ({
               TubePilot
             </p>
             <p className="text-xs text-slate-500">
-              {isSetup ? 'First-Run Security Setup' : 'Workspace Protected'}
+              {statusError
+                ? 'Backend Connection Issue'
+                : isSetup
+                  ? 'First-Run Security Setup'
+                  : 'Workspace Protected'}
             </p>
           </div>
         </div>
 
-        <h1 className="mt-5 text-base font-bold text-slate-900">
-          {isSetup ? 'Set Your App Password' : 'Enter App Password'}
-        </h1>
-        <p className="mt-1 text-xs leading-relaxed text-slate-500">
-          {isSetup
-            ? 'Create a studio password (min 6 characters) to protect your YouTube publishing tools, AI workflows, and workspace access.'
-            : 'Unlock your TubePilot Studio workspace to fetch channels, optimize SEO, and publish directly to YouTube.'}
-        </p>
-
-        {errorMsg && (
-          <div className="mt-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-800">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
-            <span>{errorMsg}</span>
+        {statusError ? (
+          <div className="mt-5 space-y-4">
+            <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-3 text-xs text-red-800">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+              <div className="space-y-1">
+                <p className="font-semibold">Unable to reach studio authentication API</p>
+                <p>{statusError}</p>
+              </div>
+            </div>
+            {onRetryStatus && (
+              <button
+                type="button"
+                onClick={onRetryStatus}
+                className="inline-flex w-full items-center justify-center rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-slate-800"
+              >
+                Retry Connection
+              </button>
+            )}
           </div>
-        )}
+        ) : (
+          <>
+            <h1 className="mt-5 text-base font-bold text-slate-900">
+              {isSetup ? 'Set Your App Password' : 'Enter App Password'}
+            </h1>
+            <p className="mt-1 text-xs leading-relaxed text-slate-500">
+              {isSetup
+                ? 'Create a studio password (min 6 characters) to protect your YouTube publishing tools, AI workflows, and workspace access.'
+                : 'Unlock your TubePilot Studio workspace to fetch channels, optimize SEO, and publish directly to YouTube.'}
+            </p>
 
-        <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+            {errorMsg && (
+              <div className="mt-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-800">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           <div>
             <label
               htmlFor="app-password-input"
@@ -162,6 +191,8 @@ export const AppPasswordGate: React.FC<AppPasswordGateProps> = ({
             </span>
           </button>
         </form>
+          </>
+        )}
 
         <p className="mt-4 text-[11px] leading-relaxed text-slate-400">
           For production deployments on Vercel, set <span className="font-mono text-slate-500">APP_PASSWORD</span> in your environment secrets to enforce a persistent passcode across all serverless instances.

@@ -109,6 +109,7 @@ export default function App() {
   const [authChecking, setAuthChecking] = useState(true);
   const [appUnlocked, setAppUnlocked] = useState(false);
   const [appAuthMode, setAppAuthMode] = useState<AppAuthMode>('setup_required');
+  const [authStatusError, setAuthStatusError] = useState<string | null>(null);
   const [changePassOpen, setChangePassOpen] = useState(false);
 
   const updateWorkspace = useCallback(
@@ -274,38 +275,34 @@ export default function App() {
     }
   }, [updateWorkspace]);
 
+  const checkAuthStatus = useCallback(async () => {
+    setAuthChecking(true);
+    setAuthStatusError(null);
+    try {
+      const status = await safeFetchJson<{
+        mode: AppAuthMode;
+        unlocked: boolean;
+      }>('/api/app-auth/status');
+      setAppAuthMode(status.mode);
+      setAppUnlocked(Boolean(status.unlocked));
+    } catch (err) {
+      setAuthStatusError(
+        err instanceof Error ? err.message : 'Unable to verify studio lock status.'
+      );
+    } finally {
+      setAuthChecking(false);
+    }
+  }, []);
+
   useEffect(() => {
     setAppUnauthorizedHandler(() => {
       setAppUnlocked(false);
     });
-    let cancelled = false;
-    (async () => {
-      try {
-        const status = await safeFetchJson<{
-          mode: AppAuthMode;
-          unlocked: boolean;
-        }>('/api/app-auth/status');
-        if (!cancelled) {
-          setAppAuthMode(status.mode);
-          setAppUnlocked(Boolean(status.unlocked));
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setErrorMsg(
-            err instanceof Error ? err.message : 'Unable to verify studio lock status.'
-          );
-        }
-      } finally {
-        if (!cancelled) {
-          setAuthChecking(false);
-        }
-      }
-    })();
+    void checkAuthStatus();
     return () => {
-      cancelled = true;
       setAppUnauthorizedHandler(null);
     };
-  }, []);
+  }, [checkAuthStatus]);
 
   useEffect(() => {
     if (appUnlocked) {
@@ -769,6 +766,8 @@ export default function App() {
     return (
       <AppPasswordGate
         mode={appAuthMode}
+        statusError={authStatusError}
+        onRetryStatus={checkAuthStatus}
         onUnlocked={handleAppUnlocked}
         onBackHome={() => navigatePublic('home')}
         onOpenPrivacy={() => navigatePublic('privacy')}
