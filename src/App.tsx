@@ -1,0 +1,1016 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  Bot,
+  FileEdit,
+  Image as ImageIcon,
+  KeyRound,
+  LayoutDashboard,
+  Lock,
+  LogOut,
+  Menu,
+  Plus,
+  RefreshCw,
+  Search,
+  Settings,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import type { User } from 'firebase/auth';
+import type {
+  VideoFormat,
+  VideoPost,
+  VideoStatus,
+  WorkspaceData,
+  YouTubeChannel,
+  YouTubeSearchChannelResult,
+} from './types';
+import { googleSignIn, initAuth, logout } from './lib/youtubeAuth';
+import { GoogleSignInButton } from './components/GoogleSignInButton';
+import { ChannelSearchModal } from './components/ChannelSearchModal';
+import { OverviewQueue } from './components/OverviewQueue';
+import { PostComposer } from './components/PostComposer';
+import { ThumbnailStudio } from './components/ThumbnailStudio';
+import { ChannelSettings } from './components/ChannelSettings';
+import { PageAgentPanel } from './components/PageAgentPanel';
+import {
+  AppPasswordGate,
+  ChangeAppPasswordModal,
+  type AppAuthMode,
+} from './components/AppPasswordGate';
+import { PublicHomePage } from './components/PublicHomePage';
+import { PrivacyPolicyPage } from './components/PrivacyPolicyPage';
+import type { PublicPageRoute } from './components/PublicHeaderFooter';
+import {
+  safeFetchJson,
+  setAppSessionToken,
+  setAppUnauthorizedHandler,
+} from './lib/api';
+
+const WORKSPACE_STORAGE_KEY = 'tubepilot_workspace_v1';
+
+function readLocalWorkspace(): WorkspaceData | null {
+  try {
+    const raw = window.localStorage.getItem(WORKSPACE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as WorkspaceData;
+    if (Array.isArray(parsed?.channels) && Array.isArray(parsed?.posts)) {
+      return parsed;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return null;
+}
+
+function writeLocalWorkspace(data: WorkspaceData): void {
+  try {
+    window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(data));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+type NavTab = 'overview' | 'composer' | 'thumbnails' | 'agent' | 'settings';
+type AppView = 'home' | 'privacy' | 'terms' | 'studio';
+
+function resolveViewFromPath(pathname: string): AppView {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  if (clean === '/privacy') return 'privacy';
+  if (clean === '/terms') return 'terms';
+  if (clean === '/login' || clean === '/studio') return 'studio';
+  return 'home';
+}
+
+export default function App() {
+  const [appView, setAppView] = useState<AppView>(() =>
+    resolveViewFromPath(window.location.pathname)
+  );
+  const [workspace, setWorkspace] = useState<WorkspaceData>({
+    channels: [],
+    posts: [],
+  });
+  const [activeChannelId, setActiveChannelId] = useState<string>('');
+  const [selectedPostId, setSelectedPostId] = useState<string>('');
+  const [activeTab, setActiveTab] = useState<NavTab>('overview');
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // YouTube OAuth state (in-memory token only)
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
+  const [syncingLive, setSyncingLive] = useState(false);
+  const [channelSearchOpen, setChannelSearchOpen] = useState(false);
+  const [sidebarSearchQuery, setSidebarSearchQuery] = useState('');
+
+  // App password gate state (session token stored in memory only)
+  const [authChecking, setAuthChecking] = useState(true);
+  const [appUnlocked, setAppUnlocked] = useState(false);
+  const [appAuthMode, setAppAuthMode] = useState<AppAuthMode>('setup_required');
+  const [changePassOpen, setChangePassOpen] = useState(false);
+
+  const updateWorkspace = useCallback(
+    (updater: WorkspaceData | ((prev: WorkspaceData) => WorkspaceData)) => {
+      setWorkspace((prev) => {
+        const next = typeof updater === 'function' ? updater(prev) : updater;
+        writeLocalWorkspace(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const mergeImportedChannel = useCallback(
+    (importedChannel: YouTubeChannel, importedPosts: VideoPost[]) => {
+      updateWorkspace((prev) => {
+        const hasCh = prev.channels.some(
+          (c) =>
+            c.id === importedChannel.id ||
+            (importedChannel.youtubeChannelId &&
+              c.youtubeChannelId === importedChannel.youtubeChannelId)
+        );
+        const nextChannels = hasCh
+          ? prev.channels.map((c) =>
+              c.id === importedChannel.id ||
+              (importedChannel.youtubeChannelId &&
+                c.youtubeChannelId === importedChannel.youtubeChannelId)
+                ? { ...c, ...importedChannel, id: c.id }
+                : c
+            )
+          : [importedChannel, ...prev.channels];
+
+        const existingCh = prev.channels.find(
+          (c) =>
+            c.id === importedChannel.id ||
+            (importedChannel.youtubeChannelId &&
+              c.youtubeChannelId === importedChannel.youtubeChannelId)
+        );
+        const resolvedChannelId = existingCh?.id || importedChannel.id;
+
+        const existingVideoIds = new Set(
+          prev.posts.map((p) => p.youtubeVideoId).filter(Boolean)
+        );
+        const freshPosts = importedPosts
+          .filter((p) => !p.youtubeVideoId || !existingVideoIds.has(p.youtubeVideoId))
+          .map((p) => ({ ...p, channelId: resolvedChannelId }));
+
+        return {
+          channels: nextChannels,
+          posts: [...freshPosts, ...prev.posts],
+        };
+      });
+    },
+    [updateWorkspace]
+  );
+
+  const syncLiveYouTubeChannels = useCallback(
+    async (token: string) => {
+      setSyncingLive(true);
+      try {
+        const data = await safeFetchJson<{
+          channels?: YouTubeSearchChannelResult[];
+        }>('/api/youtube/my-channels', {
+          headers: { 'X-YouTube-Token': token },
+        });
+        const ownChannels = Array.isArray(data.channels) ? data.channels : [];
+        if (ownChannels.length > 0) {
+          let firstImportedId: string | null = null;
+          for (const ch of ownChannels.slice(0, 3)) {
+            const imported = await safeFetchJson<{
+              channel: YouTubeChannel;
+              importedPosts?: VideoPost[];
+            }>('/api/youtube/import-channel', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'X-YouTube-Token': token,
+              },
+              body: JSON.stringify({ channel: ch, importVideos: true }),
+            });
+            mergeImportedChannel(
+              imported.channel,
+              Array.isArray(imported.importedPosts) ? imported.importedPosts : []
+            );
+            if (!firstImportedId) firstImportedId = imported.channel.id;
+          }
+          if (firstImportedId) {
+            setActiveChannelId(firstImportedId);
+          }
+        }
+      } catch {
+        // Silent best-effort sync; user can still search any channel manually
+      } finally {
+        setSyncingLive(false);
+      }
+    },
+    [mergeImportedChannel]
+  );
+
+  useEffect(() => {
+    const unsub = initAuth(
+      (user, token) => {
+        setAuthUser(user);
+        setAccessToken(token);
+      },
+      (user) => {
+        setAuthUser(user);
+        setAccessToken(null);
+      }
+    );
+    return () => unsub();
+  }, []);
+
+  const handleSignIn = useCallback(async () => {
+    setSigningIn(true);
+    setErrorMsg(null);
+    try {
+      const result = await googleSignIn();
+      setAuthUser(result.user);
+      setAccessToken(result.accessToken);
+      void syncLiveYouTubeChannels(result.accessToken);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Google sign-in failed or was cancelled.'
+      );
+      throw err;
+    } finally {
+      setSigningIn(false);
+    }
+  }, [syncLiveYouTubeChannels]);
+
+  const handleSignOut = async () => {
+    await logout();
+    setAuthUser(null);
+    setAccessToken(null);
+  };
+
+  const loadWorkspace = useCallback(async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const local = readLocalWorkspace();
+      if (local && local.channels.length > 0) {
+        setWorkspace(local);
+        setActiveChannelId((prev) =>
+          prev && local.channels.some((c) => c.id === prev)
+            ? prev
+            : local.channels[0]?.id || ''
+        );
+        return;
+      }
+      const data = await safeFetchJson<WorkspaceData>('/api/workspace');
+      updateWorkspace(data);
+      setActiveChannelId((prev) =>
+        prev && data.channels.some((c) => c.id === prev)
+          ? prev
+          : data.channels[0]?.id || ''
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to load workspace.');
+    } finally {
+      setLoading(false);
+    }
+  }, [updateWorkspace]);
+
+  useEffect(() => {
+    setAppUnauthorizedHandler(() => {
+      setAppUnlocked(false);
+    });
+    let cancelled = false;
+    (async () => {
+      try {
+        const status = await safeFetchJson<{
+          mode: AppAuthMode;
+          unlocked: boolean;
+        }>('/api/app-auth/status');
+        if (!cancelled) {
+          setAppAuthMode(status.mode);
+          setAppUnlocked(Boolean(status.unlocked));
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setErrorMsg(
+            err instanceof Error ? err.message : 'Unable to verify studio lock status.'
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setAuthChecking(false);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+      setAppUnauthorizedHandler(null);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (appUnlocked) {
+      loadWorkspace();
+    }
+  }, [appUnlocked, loadWorkspace]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setAppView(resolveViewFromPath(window.location.pathname));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const navigatePublic = useCallback(
+    (route: PublicPageRoute, sectionId?: string) => {
+      const targetPath =
+        route === 'privacy' ? '/privacy' : route === 'terms' ? '/terms' : '/';
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState({}, '', targetPath);
+      }
+      setAppView(route);
+      if (sectionId) {
+        window.setTimeout(() => {
+          document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth' });
+        }, 60);
+      } else {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    },
+    []
+  );
+
+  const openStudioOrLogin = useCallback(() => {
+    const targetPath = appUnlocked ? '/studio' : '/login';
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({}, '', targetPath);
+    }
+    setAppView('studio');
+    window.scrollTo({ top: 0 });
+  }, [appUnlocked]);
+
+  const handleAppUnlocked = useCallback((token: string, nextMode: AppAuthMode) => {
+    setAppSessionToken(token);
+    setAppAuthMode(nextMode);
+    setAppUnlocked(true);
+    setAppView('studio');
+    if (window.location.pathname !== '/studio') {
+      window.history.replaceState({}, '', '/studio');
+    }
+  }, []);
+
+  const handleLockApp = useCallback(() => {
+    setAppSessionToken(null);
+    setAppUnlocked(false);
+    setMobileMenuOpen(false);
+  }, []);
+
+  const activeChannel = useMemo(
+    () =>
+      workspace.channels.find((c) => c.id === activeChannelId) ||
+      workspace.channels[0] ||
+      null,
+    [workspace.channels, activeChannelId]
+  );
+
+  const channelPosts = useMemo(() => {
+    if (!activeChannel) return [];
+    return workspace.posts.filter((p) => p.channelId === activeChannel.id);
+  }, [workspace.posts, activeChannel]);
+
+  const selectedPost = useMemo(() => {
+    if (channelPosts.length === 0) return null;
+    return channelPosts.find((p) => p.id === selectedPostId) || channelPosts[0];
+  }, [channelPosts, selectedPostId]);
+
+  const handleCreatePost = async (format: VideoFormat = 'long_form') => {
+    if (!activeChannel) return;
+    setErrorMsg(null);
+    const isShort = format === 'short';
+    const localDraft: VideoPost = {
+      id: `post-${Date.now()}`,
+      channelId: activeChannel.id,
+      title: isShort ? 'Untitled YouTube Short Draft' : 'Untitled 16:9 Video Draft',
+      altTitles: [],
+      topicBrief: '',
+      status: 'draft',
+      format,
+      scheduledFor: new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 16),
+      description: '',
+      chapters: isShort
+        ? [
+            { time: '00:00', label: 'Scroll-stop hook (0–2s)' },
+            { time: '00:05', label: 'Core payoff / fast demo' },
+            { time: '00:40', label: 'Loop ending & comment CTA' },
+          ]
+        : [],
+      tags: [],
+      hashtags: isShort ? ['#Shorts'] : [],
+      pinnedComment: '',
+      thumbnail: {
+        bgImageUrl: '/src/assets/images/thumb_bg_studio_1795938059963.jpg',
+        headline: isShort ? 'WATCH THIS' : 'NEW VIDEO',
+        subheadline: isShort ? 'IN 45 SECONDS' : 'FULL GUIDE',
+        kicker: isShort ? 'YOUTUBE SHORT' : '16:9 EDITION',
+        accentColor: '#DC2626',
+        textAlignment: isShort ? 'center' : 'left',
+        scrimOpacity: 58,
+        durationLabel: isShort ? '0:45' : '10:00',
+        fontScale: 1,
+      },
+      seoNotes: [],
+      updatedAt: new Date().toISOString(),
+    };
+
+    updateWorkspace((prev) => ({
+      ...prev,
+      posts: [localDraft, ...prev.posts],
+    }));
+    setSelectedPostId(localDraft.id);
+    setActiveTab('composer');
+
+    safeFetchJson<VideoPost>('/api/posts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(localDraft),
+    }).catch(() => {});
+  };
+
+  const handleSavePost = async (updated: VideoPost) => {
+    const stamped = { ...updated, updatedAt: new Date().toISOString() };
+    updateWorkspace((prev) => ({
+      ...prev,
+      posts: prev.posts.map((p) => (p.id === stamped.id ? stamped : p)),
+    }));
+    safeFetchJson<VideoPost>(`/api/posts/${stamped.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(stamped),
+    }).catch(() => {});
+  };
+
+  const handleUpdateStatus = async (postId: string, status: VideoStatus) => {
+    const existing = workspace.posts.find((p) => p.id === postId);
+    if (!existing) return;
+    await handleSavePost({ ...existing, status });
+  };
+
+  const handleDeletePost = async (postId: string) => {
+    setErrorMsg(null);
+    updateWorkspace((prev) => ({
+      ...prev,
+      posts: prev.posts.filter((p) => p.id !== postId),
+    }));
+    if (selectedPostId === postId) {
+      setSelectedPostId('');
+    }
+    safeFetchJson(`/api/posts/${postId}`, { method: 'DELETE' }).catch(() => {});
+  };
+
+  const handleUpdateChannel = async (updated: YouTubeChannel) => {
+    updateWorkspace((prev) => ({
+      ...prev,
+      channels: prev.channels.map((c) => (c.id === updated.id ? updated : c)),
+    }));
+    safeFetchJson<YouTubeChannel>(`/api/channels/${updated.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(updated),
+    }).catch(() => {});
+  };
+
+  const handleCreateChannel = async (payload: Partial<YouTubeChannel>) => {
+    const created: YouTubeChannel = {
+      id: `ch-${Date.now()}`,
+      name: payload.name?.trim() || 'New Channel',
+      handle:
+        payload.handle?.trim() ||
+        `@${(payload.name || 'channel').trim().toLowerCase().replace(/[^a-z0-9]+/g, '')}`,
+      niche: payload.niche?.trim() || 'Creator & Educational Video',
+      targetAudience: payload.targetAudience?.trim() || 'General YouTube viewers',
+      brandVoice: payload.brandVoice?.trim() || 'Clear, insightful, and engaging',
+      avatarUrl:
+        payload.avatarUrl || '/src/assets/images/channel_avatar_tech_1795938058741.jpg',
+      subscriberCount: payload.subscriberCount?.trim() || 'New',
+      uploadSchedule: payload.uploadSchedule?.trim() || 'Weekly · Thursdays 15:00 UTC',
+      defaultLinks: payload.defaultLinks ?? '',
+      defaultHashtags: Array.isArray(payload.defaultHashtags) ? payload.defaultHashtags : [],
+      keywordPillars: Array.isArray(payload.keywordPillars) ? payload.keywordPillars : [],
+      createdAt: new Date().toISOString(),
+    };
+    updateWorkspace((prev) => ({
+      ...prev,
+      channels: [...prev.channels, created],
+    }));
+    setActiveChannelId(created.id);
+    setSelectedPostId('');
+    setActiveTab('overview');
+
+    safeFetchJson<YouTubeChannel>('/api/channels', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(created),
+    }).catch(() => {});
+  };
+
+  const handleDeleteChannel = async (channelId: string) => {
+    updateWorkspace((prev) => {
+      const remainingChannels = prev.channels.filter((c) => c.id !== channelId);
+      const remainingPosts = prev.posts.filter((p) => p.channelId !== channelId);
+      if (activeChannelId === channelId && remainingChannels[0]) {
+        setActiveChannelId(remainingChannels[0].id);
+      }
+      return { channels: remainingChannels, posts: remainingPosts };
+    });
+    setActiveTab('overview');
+    safeFetchJson(`/api/channels/${channelId}`, { method: 'DELETE' }).catch(() => {});
+  };
+
+  const navItems: {
+    id: NavTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }[] = [
+    { id: 'overview', label: 'Overview & Queue', icon: LayoutDashboard },
+    { id: 'composer', label: 'Post Composer & SEO', icon: FileEdit },
+    { id: 'thumbnails', label: 'Thumbnail Studio', icon: ImageIcon },
+    { id: 'agent', label: 'Page Agent', icon: Bot },
+    { id: 'settings', label: 'Channel Settings', icon: Settings },
+  ];
+
+  const activeTabLabel = navItems.find((n) => n.id === activeTab)?.label || 'Overview';
+
+  const sidebarContent = (
+    <div className="flex h-full flex-col justify-between bg-white">
+      <div className="space-y-5 p-4">
+        <div className="flex items-center justify-between px-2 pt-1">
+          <span className="font-display text-lg font-extrabold tracking-tight text-slate-900 whitespace-nowrap">
+            TubePilot
+          </span>
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(false)}
+            className="rounded-md p-1 text-slate-400 hover:text-slate-700 lg:hidden"
+            aria-label="Close navigation"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Quick Search YouTube Channel by Name */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            setChannelSearchOpen(true);
+            setMobileMenuOpen(false);
+          }}
+          className="space-y-1.5 border-t border-slate-100 pt-4"
+        >
+          <label
+            htmlFor="sidebar-channel-search"
+            className="block px-1 text-[11px] font-semibold text-slate-500"
+          >
+            Search YouTube Channel
+          </label>
+          <div className="flex gap-1.5">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                id="sidebar-channel-search"
+                type="text"
+                value={sidebarSearchQuery}
+                onChange={(e) => setSidebarSearchQuery(e.target.value)}
+                placeholder="Channel name..."
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-2 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-slate-400 focus:bg-white focus:outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 shrink-0"
+            >
+              Find
+            </button>
+          </div>
+        </form>
+
+        {/* Channel Switcher */}
+        <div className="space-y-1.5">
+          <label
+            htmlFor="channel-switcher"
+            className="block px-1 text-[11px] font-semibold text-slate-500"
+          >
+            Active Workspace Channel
+          </label>
+          <select
+            id="channel-switcher"
+            value={activeChannel?.id || ''}
+            onChange={(e) => {
+              setActiveChannelId(e.target.value);
+              setSelectedPostId('');
+            }}
+            className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-900 focus:border-slate-400 focus:bg-white focus:outline-none"
+          >
+            {workspace.channels.map((ch) => (
+              <option key={ch.id} value={ch.id}>
+                {ch.name} ({ch.handle})
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Primary Navigation */}
+        <nav className="space-y-1" aria-label="Workspace sections">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(item.id);
+                  setMobileMenuOpen(false);
+                }}
+                className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+                  isActive
+                    ? 'bg-slate-900 text-white'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <Icon
+                  className={`h-4 w-4 shrink-0 ${
+                    isActive ? 'text-red-400' : 'text-slate-400'
+                  }`}
+                />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      {/* Bottom Authorization & App Security */}
+      <div className="border-t border-slate-200 p-4 space-y-3">
+        {accessToken && authUser ? (
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />
+              <div className="min-w-0">
+                <p className="truncate text-xs font-semibold text-slate-900">
+                  {authUser.displayName || 'YouTube Authorized'}
+                </p>
+                <p className="truncate text-[11px] text-slate-500">{authUser.email}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              title="Sign out"
+              className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <p className="text-[11px] leading-snug text-slate-500">
+              Authorize YouTube to search live channels and publish videos directly.
+            </p>
+            <GoogleSignInButton
+              onClick={handleSignIn}
+              disabled={signingIn}
+              label={signingIn ? 'Authorizing...' : 'Sign in with Google'}
+              className="w-full"
+            />
+          </div>
+        )}
+
+        <div className="flex items-center gap-2 border-t border-slate-100 pt-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              setChangePassOpen(true);
+              setMobileMenuOpen(false);
+            }}
+            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+          >
+            <KeyRound className="h-3 w-3 text-slate-500" />
+            <span>Password</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleLockApp}
+            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+          >
+            <Lock className="h-3 w-3 text-slate-500" />
+            <span>Lock</span>
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between pt-1 text-[11px] text-slate-500">
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              navigatePublic('home');
+            }}
+            className="hover:text-slate-900 hover:underline underline-offset-4"
+          >
+            Public Home
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              navigatePublic('privacy');
+            }}
+            className="hover:text-slate-900 hover:underline underline-offset-4"
+          >
+            Privacy Policy
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  if (appView === 'home') {
+    return (
+      <PublicHomePage
+        isUnlocked={appUnlocked}
+        onNavigate={navigatePublic}
+        onLoginClick={openStudioOrLogin}
+      />
+    );
+  }
+
+  if (appView === 'privacy' || appView === 'terms') {
+    return (
+      <PrivacyPolicyPage
+        mode={appView}
+        isUnlocked={appUnlocked}
+        onNavigate={navigatePublic}
+        onLoginClick={openStudioOrLogin}
+      />
+    );
+  }
+
+  if (authChecking) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
+        <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-xs">
+          <p className="font-display text-base font-extrabold text-slate-900">TubePilot</p>
+          <p className="mt-1 text-xs text-slate-500">Checking workspace security...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!appUnlocked) {
+    return (
+      <AppPasswordGate
+        mode={appAuthMode}
+        onUnlocked={handleAppUnlocked}
+        onBackHome={() => navigatePublic('home')}
+        onOpenPrivacy={() => navigatePublic('privacy')}
+      />
+    );
+  }
+
+  return (
+    <div className="flex min-h-screen bg-slate-50 text-slate-900">
+      <ChangeAppPasswordModal
+        open={changePassOpen}
+        mode={appAuthMode}
+        onChanged={(t) => setAppSessionToken(t)}
+        onClose={() => setChangePassOpen(false)}
+      />
+
+      <ChannelSearchModal
+        open={channelSearchOpen}
+        initialQuery={sidebarSearchQuery}
+        user={authUser}
+        accessToken={accessToken}
+        onSignIn={handleSignIn}
+        onChannelImported={(importedChannel, importedPosts) => {
+          mergeImportedChannel(importedChannel, importedPosts);
+          setActiveChannelId(importedChannel.id);
+          setSelectedPostId('');
+          setActiveTab('overview');
+        }}
+        onClose={() => setChannelSearchOpen(false)}
+      />
+
+      {/* Desktop Sidebar */}
+      <aside className="hidden w-64 shrink-0 border-r border-slate-200 bg-white lg:block">
+        <div className="sticky top-0 h-screen">{sidebarContent}</div>
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 flex lg:hidden">
+          <div
+            className="fixed inset-0 bg-slate-900/40"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="relative z-10 h-full w-64 border-r border-slate-200 bg-white">
+            {sidebarContent}
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-30 flex items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-4 py-3 backdrop-blur-xs sm:px-6">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 lg:hidden"
+              aria-label="Open navigation"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+
+            <nav
+              aria-label="Breadcrumb"
+              className="flex items-center gap-2 text-xs text-slate-500 min-w-0"
+            >
+              <span className="font-medium text-slate-700 truncate hidden sm:inline">
+                {activeChannel?.name || 'Workspace'}
+              </span>
+              <span className="hidden sm:inline" aria-hidden="true">
+                /
+              </span>
+              <span className="font-semibold text-slate-900 truncate">
+                {activeTabLabel}
+              </span>
+            </nav>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            {accessToken && (
+              <button
+                type="button"
+                onClick={() => syncLiveYouTubeChannels(accessToken)}
+                disabled={syncingLive}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${syncingLive ? 'animate-spin' : ''}`}
+                />
+                <span>{syncingLive ? 'Fetching...' : 'Sync YouTube'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setChannelSearchOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+            >
+              <Search className="h-3.5 w-3.5" />
+              <span>Find Channel</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleCreatePost('short')}
+              disabled={!activeChannel}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <Plus className="h-3.5 w-3.5 text-red-600" />
+              <span>New Short (9:16)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleCreatePost('long_form')}
+              disabled={!activeChannel}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-red-700 disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>New 16:9 Video</span>
+            </button>
+          </div>
+        </header>
+
+        <main className="mx-auto w-full max-w-[1360px] flex-1 p-4 sm:p-6">
+          {errorMsg && (
+            <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+              <div className="flex-1">{errorMsg}</div>
+              <button type="button" onClick={() => setErrorMsg(null)}>
+                <X className="h-4 w-4 text-red-600" />
+              </button>
+            </div>
+          )}
+
+          {loading ? (
+            <div className="space-y-6">
+              <div className="h-44 animate-pulse rounded-xl border border-slate-200 bg-white" />
+              <div className="h-72 animate-pulse rounded-xl border border-slate-200 bg-white" />
+            </div>
+          ) : !activeChannel ? (
+            <div className="rounded-xl border border-slate-200 bg-white p-12 text-center">
+              <p className="text-sm font-semibold text-slate-900">
+                No YouTube channels found
+              </p>
+              <button
+                type="button"
+                onClick={loadWorkspace}
+                className="mt-3 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white"
+              >
+                Reload Workspace
+              </button>
+            </div>
+          ) : (
+            <>
+              {activeTab === 'overview' && (
+                <OverviewQueue
+                  channel={activeChannel}
+                  posts={channelPosts}
+                  isAuthorized={Boolean(accessToken)}
+                  onOpenChannelSearch={() => setChannelSearchOpen(true)}
+                  onCreatePost={handleCreatePost}
+                  onEditPost={(postId) => {
+                    setSelectedPostId(postId);
+                    setActiveTab('composer');
+                  }}
+                  onEditThumbnail={(postId) => {
+                    setSelectedPostId(postId);
+                    setActiveTab('thumbnails');
+                  }}
+                  onUpdateStatus={handleUpdateStatus}
+                  onDeletePost={handleDeletePost}
+                  onOpenChannelSettings={() => setActiveTab('settings')}
+                />
+              )}
+
+              {activeTab === 'composer' && (
+                <PostComposer
+                  channel={activeChannel}
+                  posts={channelPosts}
+                  selectedPost={selectedPost}
+                  accessToken={accessToken}
+                  onSignIn={handleSignIn}
+                  onSelectPost={(postId) => setSelectedPostId(postId)}
+                  onCreatePost={handleCreatePost}
+                  onSavePost={handleSavePost}
+                  onDeletePost={handleDeletePost}
+                  onOpenThumbnailStudio={(postId) => {
+                    setSelectedPostId(postId);
+                    setActiveTab('thumbnails');
+                  }}
+                />
+              )}
+
+              {activeTab === 'thumbnails' && (
+                <ThumbnailStudio
+                  channel={activeChannel}
+                  posts={channelPosts}
+                  selectedPost={selectedPost}
+                  accessToken={accessToken}
+                  onSignIn={handleSignIn}
+                  onSelectPost={(postId) => setSelectedPostId(postId)}
+                  onSavePost={handleSavePost}
+                />
+              )}
+
+              {activeTab === 'agent' && (
+                <PageAgentPanel
+                  channel={activeChannel}
+                  posts={channelPosts}
+                  onAgentChanges={({ createdPosts, updatedPosts, updatedChannel }) => {
+                    updateWorkspace((prev) => {
+                      let nextChannels = prev.channels;
+                      if (updatedChannel) {
+                        nextChannels = prev.channels.map((c) =>
+                          c.id === updatedChannel.id ? updatedChannel : c
+                        );
+                      }
+                      let nextPosts = prev.posts;
+                      if (Array.isArray(updatedPosts) && updatedPosts.length > 0) {
+                        const map = new Map(updatedPosts.map((p) => [p.id, p]));
+                        nextPosts = nextPosts.map((p) => map.get(p.id) || p);
+                      }
+                      if (Array.isArray(createdPosts) && createdPosts.length > 0) {
+                        nextPosts = [...createdPosts, ...nextPosts];
+                      }
+                      return { channels: nextChannels, posts: nextPosts };
+                    });
+                  }}
+                />
+              )}
+
+              {activeTab === 'settings' && (
+                <ChannelSettings
+                  channel={activeChannel}
+                  totalChannels={workspace.channels.length}
+                  onUpdateChannel={handleUpdateChannel}
+                  onCreateChannel={handleCreateChannel}
+                  onDeleteChannel={handleDeleteChannel}
+                />
+              )}
+            </>
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}

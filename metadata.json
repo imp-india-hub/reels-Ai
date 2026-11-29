@@ -1,0 +1,6 @@
+{
+  "name": "TubePilot Studio",
+  "description": "AI-powered YouTube page agent to manage channels, video posting schedules, interactive thumbnails, high-performing tags, and SEO-optimized descriptions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
