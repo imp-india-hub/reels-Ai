@@ -726,7 +726,7 @@ export const PostComposer: React.FC<PostComposerProps> = ({
             id="post-select"
             value={selectedPost.id}
             onChange={(e) => onSelectPost(e.target.value)}
-            className="max-w-md truncate rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-900 focus:border-slate-400 focus:bg-white focus:outline-none"
+            className="w-full min-w-0 sm:w-auto sm:max-w-md truncate rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-900 focus:border-slate-400 focus:bg-white focus:outline-none"
           >
             {posts.map((p) => (
               <option key={p.id} value={p.id}>
@@ -736,7 +736,7 @@ export const PostComposer: React.FC<PostComposerProps> = ({
           </select>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <button
             type="button"
             onClick={() => onOpenThumbnailStudio(selectedPost.id)}

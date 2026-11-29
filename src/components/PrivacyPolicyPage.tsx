@@ -30,12 +30,12 @@ export const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
         onLoginClick={onLoginClick}
       />
 
-      <main className="mx-auto w-full max-w-[920px] flex-1 px-6 py-12 sm:py-16">
-        <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
+      <main className="mx-auto w-full max-w-[920px] flex-1 px-4 py-8 sm:px-6 sm:py-16">
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-4 sm:mb-8">
           <button
             type="button"
             onClick={() => onNavigate('home')}
-            className="inline-flex items-center gap-2 text-xs font-medium text-slate-600 hover:text-slate-900"
+            className="inline-flex min-h-[40px] items-center gap-2 text-xs font-medium text-slate-600 hover:text-slate-900"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             <span>Back to Home</span>
@@ -67,7 +67,7 @@ export const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
           </div>
         </div>
 
-        <article className="rounded-2xl border border-slate-200 bg-white p-8 sm:p-10 space-y-8">
+        <article className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-10 space-y-8">
           <header className="border-b border-slate-200 pb-6 space-y-2">
             <div className="flex items-center gap-2 text-xs text-slate-500">
               <span>TubePilot Studio</span>

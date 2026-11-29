@@ -217,7 +217,7 @@ export const OverviewQueue: React.FC<OverviewQueueProps> = ({
       {/* Publishing Queue Table */}
       <section className="rounded-xl border border-slate-200 bg-white">
         <div className="flex flex-col gap-3 border-b border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 self-start">
+          <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1 self-start max-w-full">
             {(
               [
                 { key: 'all', label: `All (${posts.length})` },

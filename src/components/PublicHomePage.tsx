@@ -69,7 +69,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
       <main className="flex-1">
         {/* Hero Section */}
         <section className="border-b border-slate-200 bg-white">
-          <div className="mx-auto max-w-[1200px] px-6 py-14 lg:py-20">
+          <div className="mx-auto max-w-[1200px] px-4 py-12 sm:px-6 lg:py-20">
             <div className="grid grid-cols-1 items-stretch gap-10 lg:grid-cols-12">
               <div className="flex flex-col justify-between gap-6 lg:col-span-6">
                 <div className="space-y-5">
@@ -172,7 +172,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
         </section>
 
         {/* Challenges Section */}
-        <section id="challenges" className="mx-auto max-w-[1200px] px-6 py-16 lg:py-20">
+        <section id="challenges" className="mx-auto max-w-[1200px] px-4 py-12 sm:px-6 lg:py-20">
           <div className="max-w-2xl space-y-3">
             <p className="text-xs font-semibold text-slate-500">
               Creator Challenges Solved
@@ -220,7 +220,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
 
         {/* Benefits Section (Asymmetric Bento Grid) */}
         <section id="benefits" className="border-y border-slate-200 bg-white">
-          <div className="mx-auto max-w-[1200px] px-6 py-16 lg:py-20">
+          <div className="mx-auto max-w-[1200px] px-4 py-12 sm:px-6 lg:py-20">
             <div className="max-w-2xl space-y-3">
               <p className="text-xs font-semibold text-slate-500">
                 Platform Benefits
@@ -318,8 +318,8 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
         </section>
 
         {/* Google OAuth Scope Transparency & Reviewer Section */}
-        <section id="oauth-scope" className="mx-auto max-w-[1200px] px-6 py-16 lg:py-20">
-          <div className="rounded-2xl border border-slate-200 bg-white p-8 sm:p-10">
+        <section id="oauth-scope" className="mx-auto max-w-[1200px] px-4 py-12 sm:px-6 lg:py-20">
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-10">
             <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:items-center">
               <div className="space-y-4 lg:col-span-7">
                 <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700">

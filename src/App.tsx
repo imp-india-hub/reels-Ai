@@ -820,12 +820,12 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-4 py-3 backdrop-blur-xs sm:px-6">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-slate-200 bg-white/95 px-3 py-2.5 backdrop-blur-xs sm:gap-4 sm:px-6 sm:py-3">
+          <div className="flex items-center gap-2 min-w-0 sm:gap-3">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 lg:hidden"
+              className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 lg:hidden shrink-0"
               aria-label="Open navigation"
             >
               <Menu className="h-4 w-4" />
@@ -835,10 +835,10 @@ export default function App() {
               aria-label="Breadcrumb"
               className="flex items-center gap-2 text-xs text-slate-500 min-w-0"
             >
-              <span className="font-medium text-slate-700 truncate hidden sm:inline">
+              <span className="font-medium text-slate-700 truncate hidden md:inline">
                 {activeChannel?.name || 'Workspace'}
               </span>
-              <span className="hidden sm:inline" aria-hidden="true">
+              <span className="hidden md:inline" aria-hidden="true">
                 /
               </span>
               <span className="font-semibold text-slate-900 truncate">
@@ -847,45 +847,53 @@ export default function App() {
             </nav>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0 sm:gap-2.5">
             {accessToken && (
               <button
                 type="button"
                 onClick={() => syncLiveYouTubeChannels(accessToken)}
                 disabled={syncingLive}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+                title="Sync YouTube"
+                aria-label="Sync YouTube"
+                className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0 sm:min-h-0 sm:px-3"
               >
                 <RefreshCw
                   className={`h-3.5 w-3.5 ${syncingLive ? 'animate-spin' : ''}`}
                 />
-                <span>{syncingLive ? 'Fetching...' : 'Sync YouTube'}</span>
+                <span className="hidden md:inline">
+                  {syncingLive ? 'Fetching...' : 'Sync YouTube'}
+                </span>
               </button>
             )}
             <button
               type="button"
               onClick={() => setChannelSearchOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+              title="Find Channel"
+              aria-label="Find Channel"
+              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0 sm:min-h-0 sm:px-3.5"
             >
               <Search className="h-3.5 w-3.5" />
-              <span>Find Channel</span>
+              <span className="hidden md:inline">Find Channel</span>
             </button>
             <button
               type="button"
               onClick={() => handleCreatePost('short')}
               disabled={!activeChannel}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0 sm:min-h-0 sm:gap-1.5 sm:px-3"
             >
               <Plus className="h-3.5 w-3.5 text-red-600" />
-              <span>New Short (9:16)</span>
+              <span className="sm:hidden">Short</span>
+              <span className="hidden sm:inline">New Short (9:16)</span>
             </button>
             <button
               type="button"
               onClick={() => handleCreatePost('long_form')}
               disabled={!activeChannel}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-red-700 disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[40px] items-center gap-1 rounded-lg bg-red-600 px-2.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-red-700 disabled:opacity-50 whitespace-nowrap shrink-0 sm:min-h-0 sm:gap-1.5 sm:px-3.5"
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>New 16:9 Video</span>
+              <span className="sm:hidden">16:9</span>
+              <span className="hidden sm:inline">New 16:9 Video</span>
             </button>
           </div>
         </header>

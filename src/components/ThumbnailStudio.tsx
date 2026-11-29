@@ -223,7 +223,7 @@ export const ThumbnailStudio: React.FC<ThumbnailStudioProps> = ({
               setCritique(null);
               onSelectPost(e.target.value);
             }}
-            className="max-w-md truncate rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-900 focus:border-slate-400 focus:bg-white focus:outline-none"
+            className="w-full min-w-0 sm:w-auto sm:max-w-md truncate rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-900 focus:border-slate-400 focus:bg-white focus:outline-none"
           >
             {posts.map((p) => (
               <option key={p.id} value={p.id}>
@@ -262,7 +262,7 @@ export const ThumbnailStudio: React.FC<ThumbnailStudioProps> = ({
             )
           )}
 
-          <div className="flex items-center rounded-lg bg-slate-100 p-1">
+          <div className="flex flex-wrap items-center rounded-lg bg-slate-100 p-1 max-w-full">
             <button
               type="button"
               onClick={() => handleFormatSwitch('long_form')}
