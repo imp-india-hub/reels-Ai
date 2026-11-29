@@ -271,11 +271,6 @@ export const ChannelSearchModal: React.FC<ChannelSearchModalProps> = ({
                   <h3 className="text-sm font-semibold text-slate-900">
                     Authorize YouTube Channel Permissions
                   </h3>
-                  <p className="text-xs leading-relaxed text-slate-600">
-                    Sign in with the Google account that owns or manages your YouTube
-                    channel to search live channels and enable posting, SEO updates, and
-                    custom thumbnail uploads.
-                  </p>
                   <ul className="pt-1 space-y-1 text-xs text-slate-600">
                     <li className="flex items-center gap-1.5">
                       <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
