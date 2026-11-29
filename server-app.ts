@@ -27,9 +27,67 @@ function getSessionSigningKey(): Buffer | string {
   return FALLBACK_SESSION_KEY;
 }
 
-function readClaimedHash(): string | null {
+function issueClaimedHashToken(passwordHash: string): string {
+  const payload = Buffer.from(
+    JSON.stringify({
+      sub: 'claimed-hash',
+      hash: passwordHash,
+      exp: Date.now() + 365 * 24 * 60 * 60 * 1000,
+    })
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getSessionSigningKey())
+    .update(payload)
+    .digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifyClaimedHashToken(token: string | null): string | null {
+  if (!token) return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payload, sig] = parts;
+  if (!payload || !sig) return null;
+  const expectedSig = crypto
+    .createHmac('sha256', getSessionSigningKey())
+    .update(payload)
+    .digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expectedSig);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(payload, 'base64url').toString('utf-8')
+    ) as { exp?: number; hash?: string };
+    if (typeof parsed.exp === 'number' && parsed.exp > Date.now() && typeof parsed.hash === 'string') {
+      return parsed.hash;
+    }
+  } catch {
+    // Ignore parse errors
+  }
+  return null;
+}
+
+function extractClaimedHash(req: Request): string | null {
+  const custom = req.headers['x-claimed-hash'];
+  if (typeof custom === 'string' && custom.trim()) {
+    return verifyClaimedHashToken(custom.trim());
+  }
+  return null;
+}
+
+function readClaimedHash(req?: Request): string | null {
   if (claimedPasswordHashMemory) {
     return claimedPasswordHashMemory;
+  }
+  if (req) {
+    const verified = extractClaimedHash(req);
+    if (verified) {
+      claimedPasswordHashMemory = verified;
+      return verified;
+    }
   }
   try {
     if (fs.existsSync(AUTH_FILE)) {
@@ -59,7 +117,7 @@ function writeClaimedHash(passwordHash: string): void {
       'utf-8'
     );
   } catch {
-    // Read-only FS (e.g. Vercel) — use APP_PASSWORD env var in production
+    // Read-only FS (e.g. Vercel) — token sent via x-claimed-hash handles persistence
   }
 }
 
@@ -137,9 +195,9 @@ function extractAppSessionToken(req: Request): string | null {
   return null;
 }
 
-function getAuthMode(): 'env' | 'claimed' | 'setup_required' {
+function getAuthMode(req?: Request): 'env' | 'claimed' | 'setup_required' {
   if (process.env.APP_PASSWORD?.trim()) return 'env';
-  if (readClaimedHash()) return 'claimed';
+  if (readClaimedHash(req)) return 'claimed';
   return 'setup_required';
 }
 
@@ -486,7 +544,7 @@ export function createApiApp() {
 
   // App Password Authentication Routes (publicly reachable to unlock or perform one-time setup)
   app.get('/api/app-auth/status', (req: Request, res: Response) => {
-    const mode = getAuthMode();
+    const mode = getAuthMode(req);
     const unlocked =
       mode !== 'setup_required' && verifySessionToken(extractAppSessionToken(req));
     res.json({ mode, unlocked });
@@ -499,7 +557,7 @@ export function createApiApp() {
     }
     setupInProgress = true;
     try {
-      if (getAuthMode() !== 'setup_required') {
+      if (getAuthMode(req) !== 'setup_required') {
         res.status(409).json({
           error: 'App password has already been configured. Please sign in instead.',
         });
@@ -515,14 +573,15 @@ export function createApiApp() {
       const hashed = hashPassword(password);
       writeClaimedHash(hashed);
       const token = issueSessionToken();
-      res.json({ token, mode: 'claimed' });
+      const claimedHashToken = issueClaimedHashToken(hashed);
+      res.json({ token, claimedHashToken, mode: 'claimed' });
     } finally {
       setupInProgress = false;
     }
   });
 
   app.post('/api/app-auth/login', (req: Request, res: Response) => {
-    const mode = getAuthMode();
+    const mode = getAuthMode(req);
     if (mode === 'setup_required') {
       res.status(400).json({ error: 'App password has not been set yet.' });
       return;
@@ -534,9 +593,10 @@ export function createApiApp() {
     }
 
     const envPass = process.env.APP_PASSWORD?.trim();
+    const storedHash = readClaimedHash(req);
     const valid = envPass
       ? verifyEnvPassword(password, envPass)
-      : verifyScryptPassword(password, readClaimedHash() || '');
+      : storedHash ? verifyScryptPassword(password, storedHash) : false;
 
     if (!valid) {
       res.status(401).json({ error: 'Incorrect app password.' });
@@ -544,7 +604,8 @@ export function createApiApp() {
     }
 
     const token = issueSessionToken();
-    res.json({ token, mode });
+    const claimedHashToken = storedHash ? issueClaimedHashToken(storedHash) : undefined;
+    res.json({ token, claimedHashToken, mode });
   });
 
   app.post('/api/app-auth/change', (req: Request, res: Response) => {
@@ -558,7 +619,7 @@ export function createApiApp() {
       });
       return;
     }
-    const stored = readClaimedHash();
+    const stored = readClaimedHash(req);
     const { currentPassword, newPassword } = (req.body ?? {}) as {
       currentPassword?: string;
       newPassword?: string;
@@ -571,9 +632,11 @@ export function createApiApp() {
       res.status(400).json({ error: 'New password must be between 6 and 128 characters.' });
       return;
     }
-    writeClaimedHash(hashPassword(newPassword));
+    const newHashed = hashPassword(newPassword);
+    writeClaimedHash(newHashed);
     const token = issueSessionToken();
-    res.json({ token, mode: 'claimed' });
+    const claimedHashToken = issueClaimedHashToken(newHashed);
+    res.json({ token, claimedHashToken, mode: 'claimed' });
   });
 
   // Enforce server-side app password session check on all protected /api/* routes

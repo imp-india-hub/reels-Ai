@@ -1,4 +1,5 @@
 let appSessionToken: string | null = null;
+let claimedHashToken: string | null = null;
 let unauthorizedHandler: (() => void) | null = null;
 
 export function setAppSessionToken(token: string | null): void {
@@ -7,6 +8,14 @@ export function setAppSessionToken(token: string | null): void {
 
 export function getAppSessionToken(): string | null {
   return appSessionToken;
+}
+
+export function setClaimedHashToken(token: string | null): void {
+  claimedHashToken = token;
+}
+
+export function getClaimedHashToken(): string | null {
+  return claimedHashToken;
 }
 
 export function setAppUnauthorizedHandler(handler: (() => void) | null): void {
@@ -21,6 +30,9 @@ export async function safeFetchJson<T = unknown>(
   const urlStr = typeof input === 'string' ? input : input.toString();
   if (appSessionToken && urlStr.startsWith('/api/')) {
     headers.set('X-App-Session', appSessionToken);
+  }
+  if (claimedHashToken && urlStr.startsWith('/api/')) {
+    headers.set('X-Claimed-Hash', claimedHashToken);
   }
 
   const res = await fetch(input, { ...init, headers });

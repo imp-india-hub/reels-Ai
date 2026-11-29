@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { AlertCircle, Eye, EyeOff, KeyRound, Lock, ShieldCheck, X } from 'lucide-react';
-import { safeFetchJson } from '../lib/api';
+import { safeFetchJson, setClaimedHashToken } from '../lib/api';
 
 export type AppAuthMode = 'env' | 'claimed' | 'setup_required';
 
@@ -50,13 +50,20 @@ export const AppPasswordGate: React.FC<AppPasswordGateProps> = ({
     setSubmitting(true);
     try {
       const endpoint = isSetup ? '/api/app-auth/setup' : '/api/app-auth/login';
-      const res = await safeFetchJson<{ token: string; mode: AppAuthMode }>(endpoint, {
+      const res = await safeFetchJson<{
+        token: string;
+        claimedHashToken?: string;
+        mode: AppAuthMode;
+      }>(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ password }),
       });
       if (!res.token) {
         throw new Error('Authentication did not return a session token.');
+      }
+      if (res.claimedHashToken) {
+        setClaimedHashToken(res.claimedHashToken);
       }
       setPassword('');
       setConfirmPassword('');
