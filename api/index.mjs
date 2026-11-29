@@ -1,0 +1,1877 @@
+// server-app.ts
+import express from "express";
+import crypto from "crypto";
+import dotenv from "dotenv";
+import fs from "fs";
+import path from "path";
+import { GoogleGenAI, Type } from "@google/genai";
+dotenv.config();
+var DATA_DIR = path.resolve(process.cwd(), "data");
+var DB_FILE = path.join(DATA_DIR, "studio-db.json");
+var AUTH_FILE = path.join(DATA_DIR, "app-auth.json");
+var memoryDb = null;
+var claimedPasswordHashMemory = null;
+var setupInProgress = false;
+var FALLBACK_SESSION_KEY = crypto.randomBytes(32);
+function getSessionSigningKey() {
+  const envSecret = process.env.SESSION_SECRET?.trim();
+  if (envSecret) return envSecret;
+  const envPass = process.env.APP_PASSWORD?.trim();
+  if (envPass) {
+    return crypto.createHash("sha256").update(`tubepilot-session:${envPass}`).digest();
+  }
+  return FALLBACK_SESSION_KEY;
+}
+function issueClaimedHashToken(passwordHash) {
+  const payload = Buffer.from(
+    JSON.stringify({
+      sub: "claimed-hash",
+      hash: passwordHash,
+      exp: Date.now() + 365 * 24 * 60 * 60 * 1e3
+    })
+  ).toString("base64url");
+  const sig = crypto.createHmac("sha256", getSessionSigningKey()).update(payload).digest("base64url");
+  return `${payload}.${sig}`;
+}
+function verifyClaimedHashToken(token) {
+  if (!token) return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [payload, sig] = parts;
+  if (!payload || !sig) return null;
+  const expectedSig = crypto.createHmac("sha256", getSessionSigningKey()).update(payload).digest("base64url");
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expectedSig);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(payload, "base64url").toString("utf-8")
+    );
+    if (typeof parsed.exp === "number" && parsed.exp > Date.now() && typeof parsed.hash === "string") {
+      return parsed.hash;
+    }
+  } catch {
+  }
+  return null;
+}
+function extractClaimedHash(req) {
+  const custom = req.headers["x-claimed-hash"];
+  if (typeof custom === "string" && custom.trim()) {
+    return verifyClaimedHashToken(custom.trim());
+  }
+  return null;
+}
+function readClaimedHash(req) {
+  if (claimedPasswordHashMemory) {
+    return claimedPasswordHashMemory;
+  }
+  if (req) {
+    const verified = extractClaimedHash(req);
+    if (verified) {
+      claimedPasswordHashMemory = verified;
+      return verified;
+    }
+  }
+  try {
+    if (fs.existsSync(AUTH_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(AUTH_FILE, "utf-8"));
+      if (typeof parsed.passwordHash === "string" && parsed.passwordHash.includes(":")) {
+        claimedPasswordHashMemory = parsed.passwordHash;
+        return parsed.passwordHash;
+      }
+    }
+  } catch {
+  }
+  return null;
+}
+function writeClaimedHash(passwordHash) {
+  claimedPasswordHashMemory = passwordHash;
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    fs.writeFileSync(
+      AUTH_FILE,
+      JSON.stringify({ passwordHash, updatedAt: (/* @__PURE__ */ new Date()).toISOString() }, null, 2),
+      "utf-8"
+    );
+  } catch {
+  }
+}
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derived = crypto.scryptSync(password, salt, 64).toString("hex");
+  return `${salt}:${derived}`;
+}
+function verifyScryptPassword(password, stored) {
+  const parts = stored.split(":");
+  if (parts.length !== 2) return false;
+  const [salt, expectedHex] = parts;
+  if (!salt || !expectedHex) return false;
+  const derived = crypto.scryptSync(password, salt, 64);
+  const expected = Buffer.from(expectedHex, "hex");
+  if (derived.length !== expected.length) return false;
+  return crypto.timingSafeEqual(derived, expected);
+}
+function verifyEnvPassword(input, expected) {
+  const a = crypto.createHash("sha256").update(input).digest();
+  const b = crypto.createHash("sha256").update(expected).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+function issueSessionToken() {
+  const payload = Buffer.from(
+    JSON.stringify({
+      sub: "studio-admin",
+      exp: Date.now() + 12 * 60 * 60 * 1e3
+    })
+  ).toString("base64url");
+  const sig = crypto.createHmac("sha256", getSessionSigningKey()).update(payload).digest("base64url");
+  return `${payload}.${sig}`;
+}
+function verifySessionToken(token) {
+  if (!token) return false;
+  const parts = token.split(".");
+  if (parts.length !== 2) return false;
+  const [payload, sig] = parts;
+  if (!payload || !sig) return false;
+  const expectedSig = crypto.createHmac("sha256", getSessionSigningKey()).update(payload).digest("base64url");
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expectedSig);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return false;
+  }
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(payload, "base64url").toString("utf-8")
+    );
+    return typeof parsed.exp === "number" && parsed.exp > Date.now();
+  } catch {
+    return false;
+  }
+}
+function extractAppSessionToken(req) {
+  const custom = req.headers["x-app-session"];
+  if (typeof custom === "string" && custom.trim()) {
+    return custom.trim();
+  }
+  const auth = req.headers.authorization;
+  if (auth && auth.startsWith("Bearer ")) {
+    return auth.slice(7).trim() || null;
+  }
+  return null;
+}
+function getAuthMode(req) {
+  if (process.env.APP_PASSWORD?.trim()) return "env";
+  if (readClaimedHash(req)) return "claimed";
+  return "setup_required";
+}
+function getAiClient() {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error(
+      "GEMINI_API_KEY is not configured. Please check the Settings > Secrets panel."
+    );
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        "User-Agent": "aistudio-build"
+      }
+    }
+  });
+}
+function getSeedData() {
+  const now = /* @__PURE__ */ new Date();
+  const inTwoDays = new Date(now.getTime() + 2 * 864e5).toISOString().slice(0, 16);
+  const inFiveDays = new Date(now.getTime() + 5 * 864e5).toISOString().slice(0, 16);
+  const lastWeek = new Date(now.getTime() - 6 * 864e5).toISOString().slice(0, 16);
+  const channels = [
+    {
+      id: "ch-dev-craft",
+      name: "Frame & Signal",
+      handle: "@frameandsignal",
+      niche: "Creator Gear, Studio Workflows & Video Production",
+      targetAudience: "Independent YouTubers, video editors, and solo technical creators",
+      brandVoice: "Direct, practical, zero-fluff engineering mindset with field-tested numbers",
+      avatarUrl: "/src/assets/images/channel_avatar_tech_1795938058741.jpg",
+      subscriberCount: "48.2K",
+      uploadSchedule: "Tue & Fri \xB7 14:00 UTC",
+      defaultLinks: "Gear Breakdown: https://frameandsignal.example/gear\nWeekly Creator Notes: https://frameandsignal.example/notes",
+      defaultHashtags: ["#CreatorStudio", "#YouTubeWorkflow", "#VideoProduction"],
+      keywordPillars: [
+        "youtube studio setup",
+        "creator desk workflow",
+        "cinema camera lighting",
+        "audio chain tutorial",
+        "video editing speed"
+      ],
+      createdAt: now.toISOString()
+    },
+    {
+      id: "ch-system-lab",
+      name: "Atelier Systems",
+      handle: "@ateliersystems",
+      niche: "Design Engineering, Productivity Tools & Software Architecture",
+      targetAudience: "Product engineers, design technologists, and indie software founders",
+      brandVoice: "Calm, structured, architectural clarity with visual breakdowns",
+      avatarUrl: "/src/assets/images/channel_avatar_design_1795938059417.jpg",
+      subscriberCount: "19.4K",
+      uploadSchedule: "Wednesdays \xB7 16:00 UTC",
+      defaultLinks: "Architecture Diagrams: https://ateliersystems.example/diagrams\nNewsletter: https://ateliersystems.example/dispatch",
+      defaultHashtags: ["#DesignEngineering", "#SoftwareArchitecture", "#ProductivitySystems"],
+      keywordPillars: [
+        "design engineering",
+        "react workflow",
+        "local first apps",
+        "ui systems",
+        "developer tools"
+      ],
+      createdAt: now.toISOString()
+    }
+  ];
+  const posts = [
+    {
+      id: "post-studio-rig",
+      channelId: "ch-dev-craft",
+      title: "My Single-Operator YouTube Desk Setup (Zero Clutter)",
+      altTitles: [
+        "How I Film 4K Videos Alone in Under 20 Minutes",
+        "The 1-Person YouTube Studio That Actually Ships Weekly",
+        "Why I Simplified My Entire Creator Desk in 2026"
+      ],
+      topicBrief: "Tour of a compact solo creator desk designed for instant recording with fixed key lighting, overhead rig, and silent audio routing.",
+      status: "scheduled",
+      format: "long_form",
+      scheduledFor: inTwoDays,
+      description: "A breakdown of the exact single-operator YouTube studio desk setup built to cut filming prep from 45 minutes to 90 seconds. Learn how fixed key light ratios, a clean acoustic wall, and pre-routed audio keep weekly uploads effortless.",
+      chapters: [
+        { time: "00:00", label: "Why setup friction kills upload consistency" },
+        { time: "01:35", label: "Fixed camera rig & lens choice" },
+        { time: "04:20", label: "One-switch key and rim lighting" },
+        { time: "07:10", label: "Clean desk cable & audio routing" },
+        { time: "10:05", label: "Full cost and layout checklist" }
+      ],
+      tags: [
+        "youtube studio setup",
+        "solo creator desk setup",
+        "home video studio 2026",
+        "youtube filming setup",
+        "minimalist desk setup",
+        "cinema camera desk rig",
+        "how to film youtube videos faster",
+        "creator workspace tour",
+        "key light placement guide",
+        "youtube production workflow"
+      ],
+      hashtags: ["#YouTubeSetup", "#CreatorWorkflow", "#StudioTour"],
+      pinnedComment: "Which piece of studio friction slows down your uploads most right now \u2014 lighting, audio routing, or editing handoff?",
+      thumbnail: {
+        bgImageUrl: "/src/assets/images/thumb_bg_studio_1795938059963.jpg",
+        headline: "90-SECOND",
+        subheadline: "STUDIO SETUP",
+        kicker: "SOLO CREATOR RIG",
+        accentColor: "#DC2626",
+        textAlignment: "left",
+        scrimOpacity: 62,
+        durationLabel: "12:48",
+        fontScale: 1
+      },
+      seoNotes: [
+        'Primary keyword "youtube studio setup" placed in opening 150 characters.',
+        "Title stays at 53 characters to prevent mobile feed truncation.",
+        "Chapters cover problem, hardware, lighting, and checklist intent."
+      ],
+      updatedAt: now.toISOString()
+    },
+    {
+      id: "post-audio-chain",
+      channelId: "ch-dev-craft",
+      title: "Broadcast Mic Secrets: Warm Studio Voice Without Plugins",
+      altTitles: [
+        "Stop Over-EQing Your Mic: Acoustic Distance Explained",
+        "How to Make Any Dynamic Mic Sound Like Studio Radio",
+        "3 Acoustic Tweaks That Beat Expensive Mic Preamps"
+      ],
+      topicBrief: "Practical guide to microphone angle, walnut slat acoustic reflection control, and clean gain staging before hitting any post-processing.",
+      status: "draft",
+      format: "long_form",
+      scheduledFor: inFiveDays,
+      description: "Clean YouTube voiceover starts before your DAW opens. In this guide we test mic placement distance, off-axis rejection, and acoustic paneling so your dynamic microphone sounds crisp right out of the interface.",
+      chapters: [
+        { time: "00:00", label: "Raw mic test vs treated room" },
+        { time: "02:10", label: "45-degree off-axis mic placement" },
+        { time: "05:00", label: "Gain staging without floor noise" },
+        { time: "08:15", label: "Minimalist EQ & compression chain" }
+      ],
+      tags: [
+        "youtube audio setup",
+        "dynamic microphone settings",
+        "how to make mic sound better",
+        "podcast voice eq tutorial",
+        "acoustic treatment home studio",
+        "broadcast mic placement",
+        "gain staging for creators",
+        "clean voiceover settings"
+      ],
+      hashtags: ["#AudioGear", "#CreatorAudio", "#MicSettings"],
+      pinnedComment: "What microphone and audio interface are you running this year? Drop your chain below.",
+      thumbnail: {
+        bgImageUrl: "/src/assets/images/thumb_bg_audio_gear_1795938060400.jpg",
+        headline: "ZERO PLUGINS",
+        subheadline: "STUDIO VOICE",
+        kicker: "MIC POSITIONING",
+        accentColor: "#F59E0B",
+        textAlignment: "left",
+        scrimOpacity: 55,
+        durationLabel: "10:14",
+        fontScale: 1
+      },
+      seoNotes: [
+        'Strong curiosity contrast between title ("Without Plugins") and thumbnail ("ZERO PLUGINS").',
+        "Long-tail search terms included for dynamic mic and acoustic treatment."
+      ],
+      updatedAt: now.toISOString()
+    },
+    {
+      id: "post-edit-speed",
+      channelId: "ch-dev-craft",
+      title: "How I Edit a 15-Minute YouTube Video in 3 Hours",
+      altTitles: [
+        "My Fastest Video Editing Workflow for Weekly Uploads",
+        "Cut Your YouTube Editing Time in Half With This Timeline"
+      ],
+      topicBrief: "Timeline organization, A-roll assembly shortcuts, and reusable motion graphics templates for solo creators.",
+      status: "published",
+      format: "long_form",
+      scheduledFor: lastWeek,
+      description: "Step-by-step walkthrough of a repeatable three-hour editing pipeline using pancaked timelines, keyboard macro layers, and pre-graded LUTs to publish consistent weekly YouTube videos.",
+      chapters: [
+        { time: "00:00", label: "The 3-hour edit budget" },
+        { time: "01:50", label: "Pass 1: Radio edit & story cuts" },
+        { time: "05:30", label: "Pass 2: B-roll & screen callouts" },
+        { time: "09:40", label: "Pass 3: Sound design & export presets" }
+      ],
+      tags: [
+        "video editing workflow",
+        "how to edit youtube videos faster",
+        "davinci resolve workflow",
+        "youtube editing tips",
+        "pancake timeline editing",
+        "creator productivity",
+        "weekly youtube schedule"
+      ],
+      hashtags: ["#VideoEditing", "#YouTubeTips", "#EditingWorkflow"],
+      pinnedComment: "How many hours does your average 10-minute video take from ingest to export?",
+      thumbnail: {
+        bgImageUrl: "/src/assets/images/thumb_bg_ai_workflow_1795938061230.jpg",
+        headline: "3-HOUR EDIT",
+        subheadline: "FULL WORKFLOW",
+        kicker: "TIMELINE SYSTEM",
+        accentColor: "#10B981",
+        textAlignment: "left",
+        scrimOpacity: 58,
+        durationLabel: "14:22",
+        fontScale: 1
+      },
+      seoNotes: [
+        "High-retention 3-pass workflow structure documented clearly in chapters."
+      ],
+      updatedAt: now.toISOString()
+    },
+    {
+      id: "post-atelier-ui",
+      channelId: "ch-system-lab",
+      title: "Building Crisp Dashboards Without Visual Clutter",
+      altTitles: [
+        "Why Most SaaS Dashboards Fail (And How to Fix Density)",
+        "Typographic Hierarchy for High-Density Developer Tools"
+      ],
+      topicBrief: "A design engineering teardown of spacing math, tabular numerals, hairline borders, and restrained accent color budgets.",
+      status: "scheduled",
+      format: "long_form",
+      scheduledFor: inTwoDays,
+      description: "Learn practical layout architecture for developer consoles and creator SaaS tools: 60-30-10 color allocation, tabular figures for live metrics, and replacing heavy nested cards with clean hairline hierarchy.",
+      chapters: [
+        { time: "00:00", label: "Diagnosing visual noise in dashboards" },
+        { time: "02:45", label: "Single-elevation surfaces & borders" },
+        { time: "06:10", label: "Tabular numerals for data tables" },
+        { time: "09:30", label: "Refactoring a real metrics screen" }
+      ],
+      tags: [
+        "design engineering",
+        "saas dashboard design",
+        "ui architecture",
+        "tailwind css layout",
+        "tabular numerals ui",
+        "developer tool design",
+        "clean interface design"
+      ],
+      hashtags: ["#DesignEngineering", "#UIDesign", "#FrontendArchitecture"],
+      pinnedComment: "Which dashboard screen are you refactoring next? Share your biggest layout headache below.",
+      thumbnail: {
+        bgImageUrl: "/src/assets/images/thumb_bg_ai_workflow_1795938061230.jpg",
+        headline: "CLEAN UI",
+        subheadline: "ZERO CLUTTER",
+        kicker: "DESIGN SYSTEMS",
+        accentColor: "#38BDF8",
+        textAlignment: "left",
+        scrimOpacity: 60,
+        durationLabel: "11:50",
+        fontScale: 1
+      },
+      seoNotes: [
+        "Targets high-intent design engineering and SaaS UI search queries."
+      ],
+      updatedAt: now.toISOString()
+    }
+  ];
+  return { channels, posts };
+}
+function readDb() {
+  if (memoryDb) {
+    return memoryDb;
+  }
+  try {
+    if (fs.existsSync(DB_FILE)) {
+      const raw = fs.readFileSync(DB_FILE, "utf-8");
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed.channels) && Array.isArray(parsed.posts)) {
+        memoryDb = parsed;
+        return parsed;
+      }
+    }
+  } catch {
+  }
+  const seed = getSeedData();
+  writeDb(seed);
+  return seed;
+}
+function writeDb(data) {
+  memoryDb = data;
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    fs.writeFileSync(DB_FILE, JSON.stringify(data, null, 2), "utf-8");
+  } catch {
+  }
+}
+function formatGeminiError(err) {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (msg.includes("GEMINI_API_KEY")) {
+    return { status: 400, message: msg };
+  }
+  if (msg.includes("403") || msg.includes("PERMISSION_DENIED") || msg.includes("API_KEY_INVALID")) {
+    return {
+      status: 403,
+      message: "Gemini API key error or permission denied. Please verify your key in Settings > Secrets."
+    };
+  }
+  if (msg.includes("429") || msg.includes("RESOURCE_EXHAUSTED")) {
+    return {
+      status: 429,
+      message: "Gemini API rate limit or quota reached. Please wait a moment or check your billing tier in Settings > Secrets."
+    };
+  }
+  return { status: 500, message: msg || "Unexpected AI service error" };
+}
+function createApiApp() {
+  const app2 = express();
+  app2.use(express.json({ limit: "10mb" }));
+  app2.get("/api/app-auth/status", (req, res) => {
+    const mode = getAuthMode(req);
+    const unlocked = mode !== "setup_required" && verifySessionToken(extractAppSessionToken(req));
+    res.json({ mode, unlocked });
+  });
+  app2.post("/api/app-auth/setup", (req, res) => {
+    if (setupInProgress) {
+      res.status(409).json({ error: "Password setup already in progress." });
+      return;
+    }
+    setupInProgress = true;
+    try {
+      if (getAuthMode(req) !== "setup_required") {
+        res.status(409).json({
+          error: "App password has already been configured. Please sign in instead."
+        });
+        return;
+      }
+      const { password } = req.body ?? {};
+      if (typeof password !== "string" || password.length < 6 || password.length > 128) {
+        res.status(400).json({
+          error: "Password must be between 6 and 128 characters."
+        });
+        return;
+      }
+      const hashed = hashPassword(password);
+      writeClaimedHash(hashed);
+      const token = issueSessionToken();
+      const claimedHashToken = issueClaimedHashToken(hashed);
+      res.json({ token, claimedHashToken, mode: "claimed" });
+    } finally {
+      setupInProgress = false;
+    }
+  });
+  app2.post("/api/app-auth/login", (req, res) => {
+    const mode = getAuthMode(req);
+    if (mode === "setup_required") {
+      res.status(400).json({ error: "App password has not been set yet." });
+      return;
+    }
+    const { password } = req.body ?? {};
+    if (typeof password !== "string" || password.length === 0) {
+      res.status(400).json({ error: "Enter the app password." });
+      return;
+    }
+    const envPass = process.env.APP_PASSWORD?.trim();
+    const storedHash = readClaimedHash(req);
+    const valid = envPass ? verifyEnvPassword(password, envPass) : storedHash ? verifyScryptPassword(password, storedHash) : false;
+    if (!valid) {
+      res.status(401).json({ error: "Incorrect app password." });
+      return;
+    }
+    const token = issueSessionToken();
+    const claimedHashToken = storedHash ? issueClaimedHashToken(storedHash) : void 0;
+    res.json({ token, claimedHashToken, mode });
+  });
+  app2.post("/api/app-auth/change", (req, res) => {
+    if (!verifySessionToken(extractAppSessionToken(req))) {
+      res.status(401).json({ error: "Valid app session required." });
+      return;
+    }
+    if (process.env.APP_PASSWORD?.trim()) {
+      res.status(400).json({
+        error: "App password is controlled by the APP_PASSWORD environment variable."
+      });
+      return;
+    }
+    const stored = readClaimedHash(req);
+    const { currentPassword, newPassword } = req.body ?? {};
+    if (!stored || typeof currentPassword !== "string" || !verifyScryptPassword(currentPassword, stored)) {
+      res.status(401).json({ error: "Current password is incorrect." });
+      return;
+    }
+    if (typeof newPassword !== "string" || newPassword.length < 6 || newPassword.length > 128) {
+      res.status(400).json({ error: "New password must be between 6 and 128 characters." });
+      return;
+    }
+    const newHashed = hashPassword(newPassword);
+    writeClaimedHash(newHashed);
+    const token = issueSessionToken();
+    const claimedHashToken = issueClaimedHashToken(newHashed);
+    res.json({ token, claimedHashToken, mode: "claimed" });
+  });
+  app2.use("/api", (req, res, next) => {
+    if (req.path.startsWith("/app-auth/")) {
+      next();
+      return;
+    }
+    if (!verifySessionToken(extractAppSessionToken(req))) {
+      res.status(401).json({ error: "App password authentication required." });
+      return;
+    }
+    next();
+  });
+  app2.get("/api/workspace", (_req, res) => {
+    const db = readDb();
+    res.json({ channels: db.channels, posts: db.posts });
+  });
+  app2.post("/api/channels", (req, res) => {
+    const db = readDb();
+    const body = req.body;
+    if (!body.name?.trim()) {
+      res.status(400).json({ error: "Channel name is required." });
+      return;
+    }
+    const newChannel = {
+      id: body.id || `ch-${Date.now()}`,
+      name: body.name.trim(),
+      handle: body.handle?.trim() || `@${body.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "")}`,
+      niche: body.niche?.trim() || "Creator & Educational Video",
+      targetAudience: body.targetAudience?.trim() || "General YouTube viewers",
+      brandVoice: body.brandVoice?.trim() || "Clear, insightful, and engaging",
+      avatarUrl: body.avatarUrl || "/src/assets/images/channel_avatar_tech_1795938058741.jpg",
+      subscriberCount: body.subscriberCount?.trim() || "New",
+      uploadSchedule: body.uploadSchedule?.trim() || "Weekly \xB7 Thursdays 15:00 UTC",
+      defaultLinks: body.defaultLinks ?? "",
+      defaultHashtags: Array.isArray(body.defaultHashtags) ? body.defaultHashtags : [],
+      keywordPillars: Array.isArray(body.keywordPillars) ? body.keywordPillars : [],
+      createdAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    db.channels.push(newChannel);
+    writeDb(db);
+    res.status(201).json(newChannel);
+  });
+  app2.patch("/api/channels/:id", (req, res) => {
+    const db = readDb();
+    const idx = db.channels.findIndex((c) => c.id === req.params.id);
+    if (idx === -1) {
+      res.json({ ...req.body, id: req.params.id });
+      return;
+    }
+    const updated = {
+      ...db.channels[idx],
+      ...req.body,
+      id: db.channels[idx].id
+    };
+    db.channels[idx] = updated;
+    writeDb(db);
+    res.json(updated);
+  });
+  app2.delete("/api/channels/:id", (req, res) => {
+    const db = readDb();
+    db.channels = db.channels.filter((c) => c.id !== req.params.id);
+    db.posts = db.posts.filter((p) => p.channelId !== req.params.id);
+    writeDb(db);
+    res.json({ ok: true });
+  });
+  app2.post("/api/posts", (req, res) => {
+    const db = readDb();
+    const body = req.body;
+    if (!body.channelId) {
+      res.status(400).json({ error: "channelId is required." });
+      return;
+    }
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const isShort = body.format === "short";
+    const newPost = {
+      id: body.id || `post-${Date.now()}`,
+      channelId: body.channelId,
+      title: body.title?.trim() || (isShort ? "Untitled YouTube Short Draft" : "Untitled 16:9 Video Draft"),
+      altTitles: Array.isArray(body.altTitles) ? body.altTitles : [],
+      topicBrief: body.topicBrief ?? "",
+      status: body.status ?? "draft",
+      format: isShort ? "short" : "long_form",
+      scheduledFor: body.scheduledFor || new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 16),
+      description: body.description ?? "",
+      chapters: Array.isArray(body.chapters) ? body.chapters : isShort ? [
+        { time: "00:00", label: "Scroll-stop hook (0\u20132s)" },
+        { time: "00:05", label: "Core payoff / fast demo" },
+        { time: "00:40", label: "Loop ending & comment CTA" }
+      ] : [],
+      tags: Array.isArray(body.tags) ? body.tags : [],
+      hashtags: Array.isArray(body.hashtags) ? body.hashtags : isShort ? ["#Shorts"] : [],
+      pinnedComment: body.pinnedComment ?? "",
+      thumbnail: body.thumbnail ?? {
+        bgImageUrl: "/src/assets/images/thumb_bg_studio_1795938059963.jpg",
+        headline: isShort ? "WATCH THIS" : "NEW VIDEO",
+        subheadline: isShort ? "IN 45 SECONDS" : "FULL GUIDE",
+        kicker: isShort ? "YOUTUBE SHORT" : "16:9 EDITION",
+        accentColor: "#DC2626",
+        textAlignment: isShort ? "center" : "left",
+        scrimOpacity: 58,
+        durationLabel: isShort ? "0:45" : "10:00",
+        fontScale: 1
+      },
+      seoNotes: Array.isArray(body.seoNotes) ? body.seoNotes : [],
+      updatedAt: now
+    };
+    db.posts.unshift(newPost);
+    writeDb(db);
+    res.status(201).json(newPost);
+  });
+  app2.patch("/api/posts/:id", (req, res) => {
+    const db = readDb();
+    const idx = db.posts.findIndex((p) => p.id === req.params.id);
+    if (idx === -1) {
+      res.json({
+        ...req.body,
+        id: req.params.id,
+        updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+      });
+      return;
+    }
+    const updated = {
+      ...db.posts[idx],
+      ...req.body,
+      id: db.posts[idx].id,
+      updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    db.posts[idx] = updated;
+    writeDb(db);
+    res.json(updated);
+  });
+  app2.delete("/api/posts/:id", (req, res) => {
+    const db = readDb();
+    db.posts = db.posts.filter((p) => p.id !== req.params.id);
+    writeDb(db);
+    res.json({ ok: true });
+  });
+  app2.post("/api/ai/optimize-post", async (req, res) => {
+    try {
+      const { channel, topicBrief, currentTitle, format, targetKeywords } = req.body;
+      if (!topicBrief?.trim() && !currentTitle?.trim()) {
+        res.status(400).json({ error: "Provide a topic brief or working title to optimize." });
+        return;
+      }
+      const isShort = format === "short";
+      const ai = getAiClient();
+      const prompt = `You are an elite YouTube growth strategist and SEO copywriter.
+Optimize a complete, high-retention YouTube upload package tailored specifically for ${isShort ? "a 9:16 vertical YouTube Short (under 60 seconds)" : "a 16:9 landscape long-form YouTube Video"}.
+
+Channel Name: ${channel?.name || "Creator Channel"} (${channel?.handle || "@creator"})
+Channel Niche: ${channel?.niche || "General"}
+Target Audience: ${channel?.targetAudience || "YouTube viewers"}
+Brand Voice: ${channel?.brandVoice || "Clear and engaging"}
+Core Channel Keywords: ${(channel?.keywordPillars || []).join(", ")}
+Video Format: ${isShort ? "YouTube Short (9:16 vertical, <= 60s)" : "Long-form YouTube Video (16:9 landscape)"}
+Working Title: ${currentTitle || "(none yet)"}
+Topic Brief / Script Notes: ${topicBrief || "(none provided)"}
+Priority Target Keywords: ${targetKeywords || "(auto-select highest performing)"}
+
+Requirements:
+${isShort ? `1. recommendedTitle: Ultra-punchy Shorts feed title strictly <= 50 characters so nothing truncates alongside #Shorts.
+2. altTitles: 3 distinct high-curiosity Shorts A/B title variations (each <= 52 chars).
+3. seoDescription: Tight, high-impact Shorts description whose first 100 characters pack the primary search keyword and curiosity hook (Shorts feed only displays ~100 chars initially), followed by 1 concise value takeaway paragraph and a replay/comment CTA. Do NOT include timestamps inside seoDescription.
+4. chapters: Exactly 3 fast-paced Shorts retention beats starting at 00:00 (e.g., 00:00 2-Second Hook, 00:05 Core Reveal/Action, 00:40 Seamless Loop & CTA).
+5. tags: 14 to 18 high-performing Shorts discovery tags (including "shorts", niche short-form queries, and long-tail keywords) keeping comma-joined length between 320 and 480 characters (strictly under 500).
+6. hashtags: Exactly 3 hashtags where the FIRST hashtag MUST be "#Shorts" followed by 2 niche discovery hashtags (starting with #).
+7. pinnedComment: A short, low-friction poll or 1-word answer prompt designed to keep viewers reading comments while the Short loops for extra watch time.
+8. thumbnailHeadline: 1-2 ultra-bold uppercase words (max 14 chars) centered for 9:16 vertical Shorts cover legibility.
+9. thumbnailSubheadline: 2 punchy words (max 16 chars) creating tension with the title.
+10. thumbnailKicker: Short 2-word vertical badge label (max 14 chars).
+11. seoNotes: 3 concise rationales covering 2-second hook retention, Shorts shelf #Shorts indexing, and loop/comment velocity.` : `1. recommendedTitle: High-CTR, natural, curiosity/value-driven 16:9 search & browse title strictly <= 60 characters so it does not truncate in feeds.
+2. altTitles: 3 distinct A/B test title variations (each <= 65 chars).
+3. seoDescription: A compelling YouTube description whose first 150 characters hook the viewer AND front-load the primary search keyword naturally. Include 2 crisp paragraphs explaining what viewers will gain plus a natural subscribe/comment CTA. Do NOT include chapter timestamps inside seoDescription (return chapters separately).
+4. chapters: 5-6 clear timestamp chapters starting at 00:00 that use searchable topic labels.
+5. tags: 14 to 18 high-performing YouTube tags mixing broad category terms, mid-tail phrases, and long-tail search queries. Keep total comma-joined character length between 340 and 480 characters (strictly under YouTube's 500-character limit).
+6. hashtags: Exactly 3 relevant searchable hashtags (starting with #) to appear above the title.
+7. pinnedComment: A conversation-starting pinned comment tailored to spark thoughtful discussion right after publishing.
+8. thumbnailHeadline: 2-3 punchy uppercase words (max 18 chars) that complement (never repeat verbatim) the title for a 1280x720 16:9 thumbnail.
+9. thumbnailSubheadline: 2-3 supporting words (max 20 chars).
+10. thumbnailKicker: Short 2-word context label (max 16 chars).
+11. seoNotes: 3 concise, actionable rationales explaining the search keyword placement, 16:9 CTR curiosity gap, and retention chapter flow.`}`;
+      const response = await ai.models.generateContent({
+        model: "gemini-4-hydrogen",
+        contents: prompt,
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              recommendedTitle: { type: Type.STRING },
+              altTitles: { type: Type.ARRAY, items: { type: Type.STRING } },
+              seoDescription: { type: Type.STRING },
+              chapters: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    time: { type: Type.STRING },
+                    label: { type: Type.STRING }
+                  },
+                  required: ["time", "label"]
+                }
+              },
+              tags: { type: Type.ARRAY, items: { type: Type.STRING } },
+              hashtags: { type: Type.ARRAY, items: { type: Type.STRING } },
+              pinnedComment: { type: Type.STRING },
+              thumbnailHeadline: { type: Type.STRING },
+              thumbnailSubheadline: { type: Type.STRING },
+              thumbnailKicker: { type: Type.STRING },
+              seoNotes: { type: Type.ARRAY, items: { type: Type.STRING } }
+            },
+            required: [
+              "recommendedTitle",
+              "altTitles",
+              "seoDescription",
+              "chapters",
+              "tags",
+              "hashtags",
+              "pinnedComment",
+              "thumbnailHeadline",
+              "thumbnailSubheadline",
+              "thumbnailKicker",
+              "seoNotes"
+            ]
+          }
+        }
+      });
+      const parsed = JSON.parse((response.text ?? "{}").trim());
+      res.json(parsed);
+    } catch (err) {
+      const formatted = formatGeminiError(err);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+  app2.post("/api/ai/trending-tags", async (req, res) => {
+    try {
+      const { niche, topic, channelName, format } = req.body;
+      if (!topic?.trim()) {
+        res.status(400).json({ error: "Provide a video topic to research live search trends." });
+        return;
+      }
+      const isShort = format === "short";
+      const ai = getAiClient();
+      const response = await ai.models.generateContent({
+        model: "gemini-4-hydrogen",
+        contents: `Research current high-performing ${isShort ? "YouTube Shorts (vertical under 60s)" : "16:9 YouTube search & browse"} queries, trending angles, and keyword tags for a video about "${topic}" in the "${niche || "creator"}" niche (channel: ${channelName || "YouTube Creator"}).
+
+Return a JSON object with:
+- "summary": A crisp 2-sentence overview of what ${isShort ? "Shorts viewers" : "YouTube viewers"} are actively searching for right now on this topic.
+- "suggestions": An array of 12 tag objects, each with:
+  - "tag": exact lowercase YouTube search tag (2-5 words)
+  - "intent": one of "high_volume", "long_tail", or "trending"
+  - "rationale": concise 6-10 word explanation of why this tag captures ${isShort ? "Shorts shelf or search traffic" : "search or suggested video traffic"}`,
+        config: {
+          tools: [{ googleSearch: {} }],
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              summary: { type: Type.STRING },
+              suggestions: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    tag: { type: Type.STRING },
+                    intent: { type: Type.STRING },
+                    rationale: { type: Type.STRING }
+                  },
+                  required: ["tag", "intent", "rationale"]
+                }
+              }
+            },
+            required: ["summary", "suggestions"]
+          }
+        }
+      });
+      const parsed = JSON.parse((response.text ?? "{}").trim());
+      const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+      const groundingSources = chunks.map((c) => c.web).filter((w) => Boolean(w?.uri)).map((w) => ({ uri: w.uri, title: w.title || w.uri })).slice(0, 5);
+      res.json({
+        summary: parsed.summary || "",
+        suggestions: Array.isArray(parsed.suggestions) ? parsed.suggestions : [],
+        groundingSources
+      });
+    } catch (err) {
+      const formatted = formatGeminiError(err);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+  app2.post("/api/ai/thumbnail-critique", async (req, res) => {
+    try {
+      const { title, headline, subheadline, kicker, niche, format } = req.body;
+      const isShort = format === "short";
+      const ai = getAiClient();
+      const response = await ai.models.generateContent({
+        model: "gemini-4-hydrogen",
+        contents: `Evaluate this ${isShort ? "9:16 YouTube Short vertical cover" : "16:9 YouTube video thumbnail"} packaging for click-through rate (CTR) and mobile legibility:
+Niche: ${niche || "Creator"}
+Format: ${isShort ? "9:16 YouTube Short (1080x1920 vertical safe zone)" : "16:9 Landscape Video (1280x720)"}
+Video Title: "${title}"
+Thumbnail Kicker: "${kicker}"
+Thumbnail Headline: "${headline}"
+Thumbnail Subheadline: "${subheadline}"
+
+Check whether the cover/thumbnail creates a curiosity gap instead of repeating the title word-for-word, and whether the text is short enough to read ${isShort ? "inside a narrow vertical Shorts shelf card (~120px wide) without colliding with Shorts UI overlays" : "at mobile browse feed width (~160px wide)"}.
+Return JSON with:
+- "verdict": 2-sentence critique of the title + visual packaging
+- "improvements": 3 concrete actionable tweaks
+- "variants": 3 punchier 2-3 word headline + subheadline alternatives`,
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              verdict: { type: Type.STRING },
+              improvements: { type: Type.ARRAY, items: { type: Type.STRING } },
+              variants: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    headline: { type: Type.STRING },
+                    subheadline: { type: Type.STRING },
+                    angle: { type: Type.STRING }
+                  },
+                  required: ["headline", "subheadline", "angle"]
+                }
+              }
+            },
+            required: ["verdict", "improvements", "variants"]
+          }
+        }
+      });
+      const parsed = JSON.parse((response.text ?? "{}").trim());
+      res.json(parsed);
+    } catch (err) {
+      const formatted = formatGeminiError(err);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+  app2.post("/api/ai/agent", async (req, res) => {
+    try {
+      const {
+        message,
+        activeChannelId,
+        channel: providedChannel,
+        posts: providedPosts,
+        history
+      } = req.body;
+      if (!message?.trim()) {
+        res.status(400).json({ error: "Message is required." });
+        return;
+      }
+      const db = readDb();
+      let activeChannel = providedChannel || db.channels.find((c) => c.id === activeChannelId) || db.channels[0];
+      let channelPosts = Array.isArray(providedPosts) ? [...providedPosts] : db.posts.filter((p) => p.channelId === activeChannel.id);
+      const createdPosts = [];
+      const updatedPosts = [];
+      let updatedChannel = null;
+      const createVideoPostDecl = {
+        name: "create_video_post",
+        description: "Create a new YouTube video post (draft or scheduled) in the active channel with SEO title, description, tags, and thumbnail text.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            title: { type: Type.STRING, description: "SEO-optimized video title (<=60 chars)" },
+            topicBrief: { type: Type.STRING, description: "Brief summary of video angle" },
+            status: {
+              type: Type.STRING,
+              description: 'Post status: "draft" or "scheduled"'
+            },
+            format: {
+              type: Type.STRING,
+              description: 'Video format: "long_form" or "short"'
+            },
+            scheduledFor: {
+              type: Type.STRING,
+              description: "ISO local datetime string YYYY-MM-DDTHH:mm"
+            },
+            description: {
+              type: Type.STRING,
+              description: "SEO-optimized video description with strong first 150 chars"
+            },
+            tags: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description: "10-16 high-performing YouTube tags"
+            },
+            hashtags: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description: "3 hashtags starting with #"
+            },
+            thumbnailHeadline: {
+              type: Type.STRING,
+              description: "2-3 punchy uppercase words for the thumbnail"
+            },
+            thumbnailSubheadline: {
+              type: Type.STRING,
+              description: "2-3 supporting words for the thumbnail"
+            }
+          },
+          required: ["title", "topicBrief", "description", "tags", "thumbnailHeadline"]
+        }
+      };
+      const updateVideoPostDecl = {
+        name: "update_video_post",
+        description: "Update an existing video post title, description, tags, status, or scheduled date.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            postId: { type: Type.STRING, description: "Exact ID of the video post to update" },
+            title: { type: Type.STRING },
+            status: { type: Type.STRING, description: '"draft", "scheduled", or "published"' },
+            scheduledFor: { type: Type.STRING },
+            description: { type: Type.STRING },
+            tags: { type: Type.ARRAY, items: { type: Type.STRING } },
+            thumbnailHeadline: { type: Type.STRING }
+          },
+          required: ["postId"]
+        }
+      };
+      const updateChannelStrategyDecl = {
+        name: "update_channel_strategy",
+        description: "Update the active YouTube channel keyword pillars, upload schedule, or brand voice.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            uploadSchedule: { type: Type.STRING },
+            brandVoice: { type: Type.STRING },
+            keywordPillars: { type: Type.ARRAY, items: { type: Type.STRING } }
+          }
+        }
+      };
+      const ai = getAiClient();
+      const systemContext = `You are TubePilot Page Agent, an operational YouTube channel manager and SEO strategist.
+Active Channel: ${activeChannel.name} (${activeChannel.handle}) [ID: ${activeChannel.id}]
+Niche: ${activeChannel.niche}
+Audience: ${activeChannel.targetAudience}
+Brand Voice: ${activeChannel.brandVoice}
+Upload Schedule: ${activeChannel.uploadSchedule}
+Keyword Pillars: ${activeChannel.keywordPillars.join(", ")}
+
+Current Posts in Channel (${channelPosts.length}):
+${channelPosts.map(
+        (p) => `- [${p.id}] "${p.title}" | status=${p.status} | format=${p.format} | scheduled=${p.scheduledFor} | tags=${p.tags.length} | thumb="${p.thumbnail.headline}"`
+      ).join("\n")}
+
+When the user asks you to create videos, schedule posts, rewrite descriptions/tags, or update channel strategy, invoke the provided tools directly so the workspace updates in real time. Use googleSearch when researching current trends or timely topic ideas. Keep replies concise, direct, and actionable.`;
+      const conversationContents = [
+        ...(history || []).slice(-6).map((h) => ({
+          role: h.role === "assistant" ? "model" : "user",
+          parts: [{ text: h.content }]
+        })),
+        { role: "user", parts: [{ text: message }] }
+      ];
+      const tools = [
+        { googleSearch: {} },
+        {
+          functionDeclarations: [
+            createVideoPostDecl,
+            updateVideoPostDecl,
+            updateChannelStrategyDecl
+          ]
+        }
+      ];
+      const toolConfig = { includeServerSideToolInvocations: true };
+      const response1 = await ai.models.generateContent({
+        model: "gemini-4-hydrogen",
+        contents: conversationContents,
+        config: {
+          systemInstruction: systemContext,
+          tools,
+          toolConfig
+        }
+      });
+      const actionsPerformed = [];
+      const previousContent = response1.candidates?.[0]?.content;
+      const functionCalls = response1.functionCalls ?? [];
+      let finalReply = response1.text ?? "";
+      let allGroundingChunks = response1.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+      if (functionCalls.length > 0 && previousContent) {
+        const functionResponseParts = functionCalls.map((fc) => {
+          const args = fc.args || {};
+          if (fc.name === "create_video_post") {
+            const isShort = args.format === "short";
+            const newPost = {
+              id: `post-${Date.now()}-${Math.floor(Math.random() * 1e3)}`,
+              channelId: activeChannel.id,
+              title: String(args.title || "New Video Concept"),
+              altTitles: [],
+              topicBrief: String(args.topicBrief || ""),
+              status: args.status === "scheduled" || args.status === "published" ? args.status : "draft",
+              format: isShort ? "short" : "long_form",
+              scheduledFor: typeof args.scheduledFor === "string" && args.scheduledFor ? args.scheduledFor : new Date(Date.now() + 4 * 864e5).toISOString().slice(0, 16),
+              description: String(args.description || ""),
+              chapters: isShort ? [
+                { time: "00:00", label: "Scroll-stop hook (0\u20132s)" },
+                { time: "00:05", label: "Core payoff" },
+                { time: "00:40", label: "Loop ending & CTA" }
+              ] : [{ time: "00:00", label: "Intro & Hook" }],
+              tags: Array.isArray(args.tags) ? args.tags.map(String) : [],
+              hashtags: Array.isArray(args.hashtags) ? args.hashtags.map(String) : isShort ? ["#Shorts", ...activeChannel.defaultHashtags.slice(0, 2)] : activeChannel.defaultHashtags,
+              pinnedComment: "",
+              thumbnail: {
+                bgImageUrl: "/src/assets/images/thumb_bg_studio_1795938059963.jpg",
+                headline: String(args.thumbnailHeadline || "NEW VIDEO").toUpperCase(),
+                subheadline: String(args.thumbnailSubheadline || "").toUpperCase(),
+                kicker: activeChannel.name.toUpperCase(),
+                accentColor: "#DC2626",
+                textAlignment: isShort ? "center" : "left",
+                scrimOpacity: 60,
+                durationLabel: isShort ? "0:45" : "11:30",
+                fontScale: 1
+              },
+              seoNotes: ["Created by TubePilot Page Agent"],
+              updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+            };
+            createdPosts.push(newPost);
+            channelPosts.unshift(newPost);
+            db.posts.unshift(newPost);
+            actionsPerformed.push(`Created ${newPost.status} post: "${newPost.title}"`);
+            return {
+              functionResponse: {
+                id: fc.id,
+                name: fc.name,
+                response: { ok: true, createdPostId: newPost.id, title: newPost.title }
+              }
+            };
+          }
+          if (fc.name === "update_video_post") {
+            const targetId = String(args.postId);
+            const existing = channelPosts.find((p) => p.id === targetId) || db.posts.find((p) => p.id === targetId);
+            if (!existing) {
+              return {
+                functionResponse: {
+                  id: fc.id,
+                  name: fc.name,
+                  response: { ok: false, error: "Post ID not found" }
+                }
+              };
+            }
+            const nextPost = {
+              ...existing,
+              title: typeof args.title === "string" ? args.title : existing.title,
+              status: args.status === "draft" || args.status === "scheduled" || args.status === "published" ? args.status : existing.status,
+              scheduledFor: typeof args.scheduledFor === "string" ? args.scheduledFor : existing.scheduledFor,
+              description: typeof args.description === "string" ? args.description : existing.description,
+              tags: Array.isArray(args.tags) ? args.tags.map(String) : existing.tags,
+              thumbnail: typeof args.thumbnailHeadline === "string" ? { ...existing.thumbnail, headline: args.thumbnailHeadline.toUpperCase() } : existing.thumbnail,
+              updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+            };
+            updatedPosts.push(nextPost);
+            channelPosts = channelPosts.map((p) => p.id === nextPost.id ? nextPost : p);
+            const dbIdx = db.posts.findIndex((p) => p.id === nextPost.id);
+            if (dbIdx !== -1) db.posts[dbIdx] = nextPost;
+            actionsPerformed.push(`Updated post: "${nextPost.title}"`);
+            return {
+              functionResponse: {
+                id: fc.id,
+                name: fc.name,
+                response: { ok: true, updatedPostId: nextPost.id }
+              }
+            };
+          }
+          if (fc.name === "update_channel_strategy") {
+            activeChannel = {
+              ...activeChannel,
+              uploadSchedule: typeof args.uploadSchedule === "string" ? args.uploadSchedule : activeChannel.uploadSchedule,
+              brandVoice: typeof args.brandVoice === "string" ? args.brandVoice : activeChannel.brandVoice,
+              keywordPillars: Array.isArray(args.keywordPillars) ? args.keywordPillars.map(String) : activeChannel.keywordPillars
+            };
+            updatedChannel = activeChannel;
+            const chIdx = db.channels.findIndex((c) => c.id === activeChannel.id);
+            if (chIdx !== -1) {
+              db.channels[chIdx] = activeChannel;
+            }
+            actionsPerformed.push(`Updated strategy for ${activeChannel.name}`);
+            return {
+              functionResponse: {
+                id: fc.id,
+                name: fc.name,
+                response: { ok: true }
+              }
+            };
+          }
+          return {
+            functionResponse: {
+              id: fc.id,
+              name: fc.name || "unknown",
+              response: { ok: false, error: "Unsupported tool" }
+            }
+          };
+        });
+        writeDb(db);
+        const response2 = await ai.models.generateContent({
+          model: "gemini-4-hydrogen",
+          contents: [
+            ...conversationContents,
+            previousContent,
+            {
+              role: "user",
+              parts: functionResponseParts
+            }
+          ],
+          config: {
+            systemInstruction: systemContext,
+            tools,
+            toolConfig
+          }
+        });
+        finalReply = response2.text || finalReply || "Workspace updated.";
+        const chunks2 = response2.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+        if (chunks2.length > 0) {
+          allGroundingChunks = [...allGroundingChunks, ...chunks2];
+        }
+      }
+      const groundingSources = allGroundingChunks.map((c) => c.web).filter((w) => Boolean(w?.uri)).map((w) => ({ uri: w.uri, title: w.title || w.uri })).slice(0, 5);
+      res.json({
+        reply: finalReply,
+        actionsPerformed,
+        groundingSources,
+        createdPosts,
+        updatedPosts,
+        updatedChannel,
+        workspace: db
+      });
+    } catch (err) {
+      const formatted = formatGeminiError(err);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+  function getYouTubeToken(req) {
+    const customToken = req.headers["x-youtube-token"];
+    if (typeof customToken === "string" && customToken.trim()) {
+      return customToken.trim();
+    }
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
+    return authHeader.slice(7).trim() || null;
+  }
+  function formatSubscribers(raw) {
+    if (!raw) return "Hidden";
+    const n = Number(raw);
+    if (Number.isNaN(n)) return raw;
+    if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+    if (n >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
+    return String(n);
+  }
+  async function safeParseUpstreamJson(upstreamRes) {
+    const rawText = await upstreamRes.text();
+    let parsed = null;
+    if (rawText) {
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        const titleMatch = rawText.match(/<title>([^<]+)<\/title>/i);
+        const hint = titleMatch?.[1]?.trim();
+        return {
+          ok: false,
+          status: upstreamRes.status || 502,
+          data: null,
+          errorMessage: hint ? `YouTube upstream HTTP ${upstreamRes.status}: ${hint}` : `YouTube upstream returned an unexpected non-JSON response (HTTP ${upstreamRes.status}).`
+        };
+      }
+    }
+    if (!upstreamRes.ok) {
+      const errObj = parsed;
+      return {
+        ok: false,
+        status: upstreamRes.status,
+        data: parsed,
+        errorMessage: errObj?.error?.message || errObj?.message || `YouTube API error (HTTP ${upstreamRes.status}).`
+      };
+    }
+    return { ok: true, status: upstreamRes.status, data: parsed };
+  }
+  const ENABLE_YT_API_URL = "https://console.developers.google.com/apis/api/youtube.googleapis.com/overview?project=959233333082";
+  function decodeXmlEntities(str) {
+    return str.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+  }
+  async function searchPublicYouTubeChannels(query, ownedIds) {
+    const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(
+      query
+    )}&sp=EgIQAg%253D%253D`;
+    const ytPageRes = await fetch(searchUrl, {
+      headers: {
+        "User-Agent": "Mozilla/5.0",
+        "Accept-Language": "en-US,en;q=0.9"
+      }
+    });
+    if (!ytPageRes.ok) {
+      throw new Error(`YouTube search returned HTTP ${ytPageRes.status}.`);
+    }
+    const html = await ytPageRes.text();
+    const marker = "var ytInitialData = ";
+    const start = html.indexOf(marker);
+    if (start === -1) {
+      return [];
+    }
+    const afterMarker = html.slice(start + marker.length);
+    const end = afterMarker.indexOf(";</script>");
+    if (end === -1) {
+      return [];
+    }
+    const initialData = JSON.parse(afterMarker.slice(0, end));
+    const renderers = [];
+    const seenIds = /* @__PURE__ */ new Set();
+    const walk = (node) => {
+      if (!node || typeof node !== "object" || renderers.length >= 15) return;
+      if (Array.isArray(node)) {
+        for (const item of node) walk(item);
+        return;
+      }
+      const record = node;
+      if (record.channelRenderer && typeof record.channelRenderer === "object") {
+        const cr = record.channelRenderer;
+        if (cr.channelId && !seenIds.has(cr.channelId)) {
+          seenIds.add(cr.channelId);
+          renderers.push(cr);
+        }
+        return;
+      }
+      for (const val of Object.values(record)) {
+        walk(val);
+      }
+    };
+    walk(initialData);
+    return renderers.map((r) => {
+      const channelId = r.channelId || "";
+      const name = r.title?.simpleText || r.title?.runs?.map((t) => t.text || "").join("") || "Unnamed Channel";
+      const t1 = r.subscriberCountText?.simpleText || "";
+      const t2 = r.videoCountText?.simpleText || "";
+      const canonical = r.navigationEndpoint?.browseEndpoint?.canonicalBaseUrl || "";
+      const handle = t1.startsWith("@") ? t1 : canonical.startsWith("/@") ? canonical.slice(1) : t2.startsWith("@") ? t2 : `@${channelId.slice(0, 8)}`;
+      const rawSubs = !t1.startsWith("@") && t1 ? t1 : !t2.startsWith("@") && t2 ? t2 : "";
+      const subscriberCount = rawSubs ? rawSubs.replace(/\s*subscribers?/i, "").trim() : "Public";
+      const thumbs = r.thumbnail?.thumbnails || [];
+      let avatarUrl = thumbs[thumbs.length - 1]?.url || "";
+      if (avatarUrl.startsWith("//")) {
+        avatarUrl = `https:${avatarUrl}`;
+      }
+      if (!avatarUrl) {
+        avatarUrl = "/src/assets/images/channel_avatar_tech_1795938058741.jpg";
+      }
+      const description = r.descriptionSnippet?.runs?.map((x) => x.text || "").join("") || "";
+      return {
+        youtubeChannelId: channelId,
+        name,
+        handle,
+        description,
+        avatarUrl,
+        subscriberCount,
+        videoCount: "Live",
+        isOwnedByUser: ownedIds.has(channelId)
+      };
+    });
+  }
+  async function fetchPublicChannelVideos(youtubeChannelId) {
+    const feedUrl = `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(
+      youtubeChannelId
+    )}`;
+    const feedRes = await fetch(feedUrl, {
+      headers: { "User-Agent": "Mozilla/5.0" }
+    });
+    if (!feedRes.ok) return [];
+    const xml = await feedRes.text();
+    const entries = [...xml.matchAll(/<entry>([\s\S]*?)<\/entry>/g)].slice(0, 8);
+    return entries.map((match) => {
+      const body = match[1];
+      const id = body.match(/<yt:videoId>([^<]+)<\/yt:videoId>/)?.[1]?.trim() || "";
+      const title = decodeXmlEntities(
+        body.match(/<title>([^<]+)<\/title>/)?.[1]?.trim() || "YouTube Video"
+      );
+      const publishedAt = body.match(/<published>([^<]+)<\/published>/)?.[1]?.trim() || (/* @__PURE__ */ new Date()).toISOString();
+      const thumbUrl = body.match(/<media:thumbnail[^>]+url="([^"]+)"/)?.[1] || "/src/assets/images/thumb_bg_studio_1795938059963.jpg";
+      const description = decodeXmlEntities(
+        body.match(/<media:description>([\s\S]*?)<\/media:description>/)?.[1]?.trim() || ""
+      );
+      return { id, title, publishedAt, thumbUrl, description };
+    }).filter((v) => Boolean(v.id));
+  }
+  app2.get("/api/youtube/my-channels", async (req, res) => {
+    const token = getYouTubeToken(req);
+    if (!token) {
+      res.status(401).json({ error: "Authorization token required." });
+      return;
+    }
+    try {
+      const ytRes = await fetch(
+        "https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics,brandingSettings&mine=true&maxResults=25",
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      const parsed = await safeParseUpstreamJson(ytRes);
+      if (!parsed.ok || !parsed.data) {
+        if (parsed.status === 403) {
+          res.json({
+            channels: [],
+            apiNotice: "YouTube Data API v3 is not enabled yet on Google Cloud project 959233333082, so private account channel listing is blocked. You can still search your channel by name above right now, or enable YouTube Data API v3 in Google Cloud Console for direct publishing.",
+            enableApiUrl: ENABLE_YT_API_URL
+          });
+          return;
+        }
+        res.status(parsed.status).json({
+          error: parsed.errorMessage || "Failed to load your YouTube channels."
+        });
+        return;
+      }
+      const channels = (parsed.data.items || []).map((item) => ({
+        youtubeChannelId: item.id,
+        name: item.snippet?.title || "Unnamed Channel",
+        handle: item.snippet?.customUrl || `@${item.id.slice(0, 8)}`,
+        description: item.snippet?.description || "",
+        avatarUrl: item.snippet?.thumbnails?.high?.url || item.snippet?.thumbnails?.default?.url || "/src/assets/images/channel_avatar_tech_1795938058741.jpg",
+        subscriberCount: formatSubscribers(item.statistics?.subscriberCount),
+        videoCount: item.statistics?.videoCount || "0",
+        isOwnedByUser: true
+      }));
+      res.json({ channels });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "YouTube API request failed."
+      });
+    }
+  });
+  app2.get("/api/youtube/search-channels", async (req, res) => {
+    const token = getYouTubeToken(req);
+    const query = String(req.query.q || "").trim();
+    if (!query) {
+      res.status(400).json({ error: "Enter a channel name to search." });
+      return;
+    }
+    try {
+      const ownedIds = /* @__PURE__ */ new Set();
+      let apiNotice;
+      if (token) {
+        const [searchRes, mineRes] = await Promise.all([
+          fetch(
+            `https://www.googleapis.com/youtube/v3/search?part=snippet&type=channel&maxResults=10&q=${encodeURIComponent(
+              query
+            )}`,
+            { headers: { Authorization: `Bearer ${token}` } }
+          ),
+          fetch(
+            "https://www.googleapis.com/youtube/v3/channels?part=id&mine=true&maxResults=50",
+            { headers: { Authorization: `Bearer ${token}` } }
+          )
+        ]);
+        const mineParsed = await safeParseUpstreamJson(mineRes);
+        for (const c of mineParsed.data?.items || []) {
+          ownedIds.add(c.id);
+        }
+        const searchParsed = await safeParseUpstreamJson(searchRes);
+        if (searchParsed.ok && searchParsed.data) {
+          const channelIds = (searchParsed.data.items || []).map((i) => i.id?.channelId).filter((id) => Boolean(id));
+          if (channelIds.length === 0) {
+            res.json({ channels: [] });
+            return;
+          }
+          const detailsRes = await fetch(
+            `https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics,brandingSettings&id=${encodeURIComponent(
+              channelIds.join(",")
+            )}`,
+            { headers: { Authorization: `Bearer ${token}` } }
+          );
+          const detailsParsed = await safeParseUpstreamJson(detailsRes);
+          if (detailsParsed.ok && detailsParsed.data) {
+            const channels = (detailsParsed.data.items || []).map((item) => ({
+              youtubeChannelId: item.id,
+              name: item.snippet?.title || "Unnamed Channel",
+              handle: item.snippet?.customUrl || `@${item.id.slice(0, 8)}`,
+              description: item.snippet?.description || "",
+              avatarUrl: item.snippet?.thumbnails?.high?.url || item.snippet?.thumbnails?.default?.url || "/src/assets/images/channel_avatar_tech_1795938058741.jpg",
+              subscriberCount: formatSubscribers(item.statistics?.subscriberCount),
+              videoCount: item.statistics?.videoCount || "0",
+              isOwnedByUser: ownedIds.has(item.id)
+            }));
+            res.json({ channels });
+            return;
+          }
+        } else if (searchParsed.status === 403) {
+          apiNotice = "YouTube Data API v3 is not enabled yet on Google Cloud project 959233333082. Showing live YouTube channel search results; enable YouTube Data API v3 in Google Cloud Console to push uploads directly.";
+        }
+      }
+      const publicChannels = await searchPublicYouTubeChannels(query, ownedIds);
+      res.json({
+        channels: publicChannels,
+        ...apiNotice ? { apiNotice, enableApiUrl: ENABLE_YT_API_URL } : {}
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Channel search error."
+      });
+    }
+  });
+  app2.post("/api/youtube/import-channel", async (req, res) => {
+    const token = getYouTubeToken(req);
+    const { channel: incoming, importVideos = true } = req.body;
+    if (!incoming?.youtubeChannelId || !incoming?.name) {
+      res.status(400).json({ error: "Valid YouTube channel metadata is required." });
+      return;
+    }
+    const db = readDb();
+    let targetChannel = db.channels.find(
+      (c) => c.youtubeChannelId === incoming.youtubeChannelId
+    );
+    if (targetChannel) {
+      targetChannel = {
+        ...targetChannel,
+        name: incoming.name,
+        handle: incoming.handle,
+        avatarUrl: incoming.avatarUrl,
+        subscriberCount: incoming.subscriberCount,
+        isAuthorizedOwned: incoming.isOwnedByUser || Boolean(token && targetChannel.isAuthorizedOwned)
+      };
+      db.channels = db.channels.map(
+        (c) => c.id === targetChannel.id ? targetChannel : c
+      );
+    } else {
+      targetChannel = {
+        id: `yt-${incoming.youtubeChannelId}`,
+        youtubeChannelId: incoming.youtubeChannelId,
+        isAuthorizedOwned: incoming.isOwnedByUser,
+        name: incoming.name,
+        handle: incoming.handle,
+        niche: incoming.description?.split("\n")[0]?.slice(0, 120) || "Connected YouTube Channel",
+        targetAudience: "Channel subscribers & search discovery audience",
+        brandVoice: "Consistent with existing channel uploads",
+        avatarUrl: incoming.avatarUrl,
+        subscriberCount: incoming.subscriberCount,
+        uploadSchedule: "Custom Schedule",
+        defaultLinks: "",
+        defaultHashtags: [],
+        keywordPillars: [],
+        createdAt: (/* @__PURE__ */ new Date()).toISOString()
+      };
+      db.channels.unshift(targetChannel);
+    }
+    const importedPosts = [];
+    if (importVideos) {
+      let importedViaApi = false;
+      if (token) {
+        try {
+          const searchVidRes = await fetch(
+            `https://www.googleapis.com/youtube/v3/search?part=id&channelId=${encodeURIComponent(
+              incoming.youtubeChannelId
+            )}&type=video&order=date&maxResults=6`,
+            { headers: { Authorization: `Bearer ${token}` } }
+          );
+          const searchVidParsed = await safeParseUpstreamJson(searchVidRes);
+          const videoIds = (searchVidParsed.data?.items || []).map((i) => i.id?.videoId).filter((id) => Boolean(id));
+          if (searchVidParsed.ok && videoIds.length > 0) {
+            const videosRes = await fetch(
+              `https://www.googleapis.com/youtube/v3/videos?part=snippet,status&id=${encodeURIComponent(
+                videoIds.join(",")
+              )}`,
+              { headers: { Authorization: `Bearer ${token}` } }
+            );
+            const videosParsed = await safeParseUpstreamJson(videosRes);
+            if (videosParsed.ok && (videosParsed.data?.items || []).length > 0) {
+              importedViaApi = true;
+              for (const item of videosParsed.data?.items || []) {
+                const privacy = item.status?.privacyStatus || "public";
+                const mappedStatus = privacy === "public" ? "published" : item.status?.publishAt ? "scheduled" : "draft";
+                const thumbUrl = item.snippet?.thumbnails?.maxres?.url || item.snippet?.thumbnails?.high?.url || item.snippet?.thumbnails?.medium?.url || "/src/assets/images/thumb_bg_studio_1795938059963.jpg";
+                const isShortTitle = /#shorts\b/i.test(item.snippet?.title || "") || /#shorts\b/i.test(item.snippet?.description || "");
+                const newVidPost = {
+                  id: `ytvid-${item.id}`,
+                  channelId: targetChannel.id,
+                  youtubeVideoId: item.id,
+                  privacyStatus: privacy,
+                  title: item.snippet?.title || "YouTube Video",
+                  altTitles: [],
+                  topicBrief: "",
+                  status: mappedStatus,
+                  format: isShortTitle ? "short" : "long_form",
+                  scheduledFor: (item.status?.publishAt || item.snippet?.publishedAt || (/* @__PURE__ */ new Date()).toISOString()).slice(0, 16),
+                  description: item.snippet?.description || "",
+                  chapters: [],
+                  tags: Array.isArray(item.snippet?.tags) ? item.snippet.tags : [],
+                  hashtags: isShortTitle ? ["#Shorts"] : [],
+                  pinnedComment: "",
+                  thumbnail: {
+                    bgImageUrl: thumbUrl,
+                    headline: "",
+                    subheadline: "",
+                    kicker: "",
+                    accentColor: "#DC2626",
+                    textAlignment: isShortTitle ? "center" : "left",
+                    scrimOpacity: 20,
+                    durationLabel: "",
+                    fontScale: 1
+                  },
+                  seoNotes: ["Fetched live from connected YouTube channel"],
+                  updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+                };
+                importedPosts.push(newVidPost);
+                if (!db.posts.some((p) => p.youtubeVideoId === item.id)) {
+                  db.posts.unshift(newVidPost);
+                }
+              }
+            }
+          }
+        } catch {
+        }
+      }
+      if (!importedViaApi) {
+        try {
+          const publicVideos = await fetchPublicChannelVideos(incoming.youtubeChannelId);
+          for (const vid of publicVideos) {
+            const isShortVid = /#shorts\b/i.test(vid.title) || /#shorts\b/i.test(vid.description);
+            const newVidPost = {
+              id: `ytvid-${vid.id}`,
+              channelId: targetChannel.id,
+              youtubeVideoId: vid.id,
+              privacyStatus: "public",
+              title: vid.title,
+              altTitles: [],
+              topicBrief: "",
+              status: "published",
+              format: isShortVid ? "short" : "long_form",
+              scheduledFor: vid.publishedAt.slice(0, 16),
+              description: vid.description,
+              chapters: [],
+              tags: [],
+              hashtags: isShortVid ? ["#Shorts"] : [],
+              pinnedComment: "",
+              thumbnail: {
+                bgImageUrl: vid.thumbUrl,
+                headline: "",
+                subheadline: "",
+                kicker: "",
+                accentColor: "#DC2626",
+                textAlignment: isShortVid ? "center" : "left",
+                scrimOpacity: 20,
+                durationLabel: "",
+                fontScale: 1
+              },
+              seoNotes: ["Fetched live from YouTube channel feed"],
+              updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+            };
+            importedPosts.push(newVidPost);
+            if (!db.posts.some((p) => p.youtubeVideoId === vid.id)) {
+              db.posts.unshift(newVidPost);
+            }
+          }
+        } catch {
+        }
+      }
+    }
+    writeDb(db);
+    res.json({ channel: targetChannel, importedPosts, workspace: db });
+  });
+  app2.post("/api/youtube/videos/init-upload", async (req, res) => {
+    const token = getYouTubeToken(req);
+    if (!token) {
+      res.status(401).json({ error: "Authorization Bearer token required." });
+      return;
+    }
+    try {
+      const {
+        title,
+        description,
+        tags,
+        privacyStatus,
+        publishAt,
+        contentType,
+        contentLength,
+        format
+      } = req.body;
+      if (!contentLength || contentLength <= 0) {
+        res.status(400).json({ error: "Valid video file size is required." });
+        return;
+      }
+      const statusBody = {
+        privacyStatus: privacyStatus || "private",
+        selfDeclaredMadeForKids: false
+      };
+      if (privacyStatus === "private" && publishAt) {
+        statusBody.publishAt = new Date(publishAt).toISOString();
+      }
+      let finalDescription = description || "";
+      if (format === "short" && !/#shorts\b/i.test(finalDescription) && !/#shorts\b/i.test(title || "")) {
+        finalDescription = `${finalDescription.trim()}
+
+#Shorts`.trim();
+      }
+      const initRes = await fetch(
+        "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status",
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json; charset=UTF-8",
+            "X-Upload-Content-Length": String(contentLength),
+            "X-Upload-Content-Type": contentType || "video/mp4"
+          },
+          body: JSON.stringify({
+            snippet: {
+              title: (title || "Untitled Video").slice(0, 100),
+              description: finalDescription,
+              tags: Array.isArray(tags) ? tags : [],
+              categoryId: "22"
+            },
+            status: statusBody
+          })
+        }
+      );
+      if (!initRes.ok) {
+        const parsed = await safeParseUpstreamJson(initRes);
+        res.status(parsed.status).json({
+          error: parsed.errorMessage || "YouTube rejected upload initialization. Ensure your Google account has an active YouTube channel."
+        });
+        return;
+      }
+      const uploadUrl = initRes.headers.get("location");
+      if (!uploadUrl) {
+        res.status(502).json({ error: "YouTube did not return a resumable upload URL." });
+        return;
+      }
+      res.json({ uploadUrl });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Failed to initialize YouTube upload."
+      });
+    }
+  });
+  app2.post(
+    "/api/youtube/videos/upload-chunk",
+    express.raw({ type: "*/*", limit: "16mb" }),
+    async (req, res) => {
+      const uploadUrl = req.headers["x-upload-url"];
+      const contentRange = req.headers["x-content-range"];
+      const postId = req.headers["x-post-id"];
+      const privacyStatus = req.headers["x-privacy-status"];
+      const isScheduled = req.headers["x-is-scheduled"] === "true";
+      if (typeof uploadUrl !== "string" || !uploadUrl.startsWith("https://")) {
+        res.status(400).json({ error: "Valid x-upload-url header is required." });
+        return;
+      }
+      if (typeof contentRange !== "string") {
+        res.status(400).json({ error: "Missing x-content-range header." });
+        return;
+      }
+      const chunkBuffer = req.body;
+      if (!Buffer.isBuffer(chunkBuffer) || chunkBuffer.length === 0) {
+        res.status(400).json({ error: "Video chunk payload is empty." });
+        return;
+      }
+      try {
+        const chunkRes = await fetch(uploadUrl, {
+          method: "PUT",
+          headers: {
+            "Content-Length": String(chunkBuffer.length),
+            "Content-Range": contentRange,
+            "Content-Type": String(req.headers["content-type"] || "video/mp4")
+          },
+          body: new Uint8Array(chunkBuffer)
+        });
+        if (chunkRes.status === 308) {
+          res.json({ done: false, status: 308 });
+          return;
+        }
+        const parsed = await safeParseUpstreamJson(chunkRes);
+        if (!parsed.ok || !parsed.data?.id) {
+          res.status(parsed.status).json({
+            error: parsed.errorMessage || "Video chunk upload to YouTube failed."
+          });
+          return;
+        }
+        const youtubeVideoId = parsed.data.id;
+        if (typeof postId === "string" && postId) {
+          const db = readDb();
+          const idx = db.posts.findIndex((p) => p.id === postId);
+          if (idx !== -1) {
+            const pStatus = privacyStatus === "public" || privacyStatus === "unlisted" || privacyStatus === "private" ? privacyStatus : "private";
+            db.posts[idx] = {
+              ...db.posts[idx],
+              youtubeVideoId,
+              privacyStatus: pStatus,
+              status: pStatus === "public" ? "published" : isScheduled ? "scheduled" : "draft",
+              updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+            };
+            writeDb(db);
+          }
+        }
+        res.json({ done: true, youtubeVideoId });
+      } catch (err) {
+        res.status(500).json({
+          error: err instanceof Error ? err.message : "Chunk upload failed."
+        });
+      }
+    }
+  );
+  app2.put("/api/youtube/videos/:youtubeVideoId", async (req, res) => {
+    const token = getYouTubeToken(req);
+    if (!token) {
+      res.status(401).json({ error: "Authorization Bearer token required." });
+      return;
+    }
+    const { youtubeVideoId } = req.params;
+    const { title, description, tags, privacyStatus } = req.body;
+    try {
+      const getRes = await fetch(
+        `https://www.googleapis.com/youtube/v3/videos?part=snippet,status&id=${encodeURIComponent(
+          youtubeVideoId
+        )}`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      const getParsed = await safeParseUpstreamJson(getRes);
+      if (!getParsed.ok || !getParsed.data?.items?.[0]) {
+        res.status(getParsed.status || 404).json({
+          error: getParsed.errorMessage || "Unable to locate this YouTube video for your authorized channel."
+        });
+        return;
+      }
+      const categoryId = getParsed.data.items[0].snippet?.categoryId || "22";
+      const existingPrivacy = getParsed.data.items[0].status?.privacyStatus || "private";
+      const putRes = await fetch(
+        "https://www.googleapis.com/youtube/v3/videos?part=snippet,status",
+        {
+          method: "PUT",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            id: youtubeVideoId,
+            snippet: {
+              title: (title || "Untitled Video").slice(0, 100),
+              description: description || "",
+              tags: Array.isArray(tags) ? tags : [],
+              categoryId
+            },
+            status: {
+              privacyStatus: privacyStatus || existingPrivacy
+            }
+          })
+        }
+      );
+      const putParsed = await safeParseUpstreamJson(putRes);
+      if (!putParsed.ok) {
+        res.status(putParsed.status).json({
+          error: putParsed.errorMessage || "YouTube metadata update failed."
+        });
+        return;
+      }
+      res.json({ ok: true, youtubeVideoId });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Failed to update YouTube video."
+      });
+    }
+  });
+  app2.delete("/api/youtube/videos/:youtubeVideoId", async (req, res) => {
+    const token = getYouTubeToken(req);
+    if (!token) {
+      res.status(401).json({ error: "Authorization Bearer token required." });
+      return;
+    }
+    const { youtubeVideoId } = req.params;
+    try {
+      const ytRes = await fetch(
+        `https://www.googleapis.com/youtube/v3/videos?id=${encodeURIComponent(
+          youtubeVideoId
+        )}`,
+        {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${token}` }
+        }
+      );
+      if (!ytRes.ok) {
+        const parsed = await safeParseUpstreamJson(ytRes);
+        res.status(parsed.status).json({
+          error: parsed.errorMessage || "Failed to delete YouTube video."
+        });
+        return;
+      }
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "YouTube delete error."
+      });
+    }
+  });
+  app2.use("/api", (_req, res) => {
+    res.status(404).json({ error: "API endpoint not found." });
+  });
+  app2.use((err, req, res, next) => {
+    if (req.path.startsWith("/api")) {
+      const status = typeof err?.status === "number" ? err.status : 500;
+      const message = err instanceof Error ? err.message : "Unexpected server error.";
+      res.status(status).json({ error: message });
+      return;
+    }
+    next(err);
+  });
+  return app2;
+}
+
+// vercel-api-entry.ts
+var app = createApiApp();
+function handler(req, res) {
+  return app(
+    req,
+    res
+  );
+}
+export {
+  handler as default
+};
