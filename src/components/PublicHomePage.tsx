@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowRight, CheckCircle2, Film, ShieldCheck } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Film, Mail, Phone, ShieldCheck, Sparkles, User } from 'lucide-react';
 import {
   PublicFooter,
   PublicHeader,
@@ -423,27 +423,33 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
         </section>
 
         {/* Contact / Enquiry Form Section */}
-        <section id="contact" className="border-t border-slate-200 bg-slate-900 text-white py-16 sm:py-24">
-          <div className="mx-auto max-w-[800px] px-4 sm:px-6">
-            <div className="text-center space-y-3 mb-10">
-              <p className="text-xs font-semibold tracking-wide text-red-500 uppercase">
-                Get in Touch &amp; Creator Enquiries
-              </p>
-              <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight">
+        <section id="contact" className="relative border-t border-slate-200 bg-slate-950 text-white py-20 sm:py-28 overflow-hidden">
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(220,38,38,0.12),transparent_50%)] pointer-events-none" />
+          <div className="relative mx-auto max-w-[840px] px-4 sm:px-6">
+            <div className="text-center space-y-3.5 mb-12">
+              <div className="inline-flex items-center gap-2 rounded-full bg-red-950/80 border border-red-800/60 px-3.5 py-1 text-xs font-semibold text-red-400">
+                <Sparkles className="h-3.5 w-3.5 text-red-500" />
+                <span>Priority Creator Support &amp; Enquiries</span>
+              </div>
+              <h2 className="font-display text-2xl sm:text-4xl font-extrabold tracking-tight">
                 Have questions or need custom workflow onboarding?
               </h2>
-              <p className="text-sm text-slate-300 max-w-lg mx-auto">
-                Leave your details below and our team will get back to you with creator scaling advice and studio setup support.
+              <p className="text-sm sm:text-base text-slate-300 max-w-xl mx-auto leading-relaxed">
+                Leave your details below and our team will get back to you with tailored scaling advice and studio setup support.
               </p>
             </div>
 
-            <div className="rounded-2xl border border-slate-800 bg-slate-800/80 p-6 sm:p-10 shadow-xl">
+            <div className="relative rounded-2xl border border-slate-800 bg-gradient-to-br from-slate-900 via-slate-900 to-slate-950 p-6 sm:p-10 shadow-2xl overflow-hidden">
+              <div className="absolute -right-24 -top-24 h-64 w-64 rounded-full bg-red-600/15 blur-3xl pointer-events-none" />
+              
               {contactSuccess ? (
-                <div className="text-center py-8 space-y-3">
-                  <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-400" />
-                  <h3 className="text-lg font-bold">Enquiry Received Successfully!</h3>
-                  <p className="text-sm text-slate-300 max-w-sm mx-auto">
-                    Thank you, {contactName}. We have captured your contact information and will reach out to you shortly.
+                <div className="text-center py-10 space-y-4 animate-fadeIn">
+                  <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500/25 border border-emerald-500/40 text-emerald-400 shadow-lg">
+                    <CheckCircle2 className="h-8 w-8" />
+                  </div>
+                  <h3 className="font-display text-xl font-bold">Enquiry Received Successfully!</h3>
+                  <p className="text-sm text-slate-300 max-w-md mx-auto leading-relaxed">
+                    Thank you, <span className="font-semibold text-white">{contactName}</span>. We have securely captured your details and our team will reach out to you shortly.
                   </p>
                   <button
                     type="button"
@@ -453,67 +459,84 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
                       setContactNumber('');
                       setContactEmail('');
                     }}
-                    className="mt-4 rounded-lg bg-red-600 px-5 py-2.5 text-xs font-semibold text-white hover:bg-red-700 transition-colors"
+                    className="mt-4 rounded-xl bg-red-600 px-6 py-3 text-xs font-semibold text-white hover:bg-red-700 transition-all shadow-lg shadow-red-600/30"
                   >
                     Submit Another Enquiry
                   </button>
                 </div>
               ) : (
-                <form onSubmit={handleContactSubmit} className="space-y-4">
+                <form onSubmit={handleContactSubmit} className="space-y-5">
                   {contactError && (
-                    <div className="rounded-lg bg-red-950/60 border border-red-800 p-3 text-xs text-red-300">
+                    <div className="rounded-xl bg-red-950/80 border border-red-800 p-4 text-xs text-red-300 shadow-md">
                       {contactError}
                     </div>
                   )}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="space-y-1.5">
-                      <label className="block text-xs font-medium text-slate-300">
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                    <div className="space-y-2">
+                      <label className="block text-xs font-semibold text-slate-200 tracking-wide">
                         Your Name <span className="text-red-500">*</span>
                       </label>
-                      <input
-                        type="text"
-                        required
-                        value={contactName}
-                        onChange={(e) => setContactName(e.target.value)}
-                        placeholder="e.g. Alex Morgan"
-                        className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-red-500 focus:outline-none"
-                      />
+                      <div className="relative">
+                        <div className="absolute inset-y-0 left-0 flex items-center pl-3.5 pointer-events-none text-slate-400">
+                          <User className="h-4 w-4" />
+                        </div>
+                        <input
+                          type="text"
+                          required
+                          value={contactName}
+                          onChange={(e) => setContactName(e.target.value)}
+                          placeholder="e.g. Alex Morgan"
+                          className="w-full rounded-xl border border-slate-700 bg-slate-950/80 pl-10 pr-4 py-3 text-sm text-white placeholder-slate-500 focus:border-red-500 focus:ring-2 focus:ring-red-500/30 focus:outline-none transition-all shadow-inner"
+                        />
+                      </div>
                     </div>
-                    <div className="space-y-1.5">
-                      <label className="block text-xs font-medium text-slate-300">
+
+                    <div className="space-y-2">
+                      <label className="block text-xs font-semibold text-slate-200 tracking-wide">
                         Phone Number <span className="text-red-500">*</span>
                       </label>
-                      <input
-                        type="tel"
-                        required
-                        value={contactNumber}
-                        onChange={(e) => setContactNumber(e.target.value)}
-                        placeholder="e.g. +1 (555) 019-2834"
-                        className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-red-500 focus:outline-none"
-                      />
+                      <div className="relative">
+                        <div className="absolute inset-y-0 left-0 flex items-center pl-3.5 pointer-events-none text-slate-400">
+                          <Phone className="h-4 w-4" />
+                        </div>
+                        <input
+                          type="tel"
+                          required
+                          value={contactNumber}
+                          onChange={(e) => setContactNumber(e.target.value)}
+                          placeholder="e.g. +1 (555) 019-2834"
+                          className="w-full rounded-xl border border-slate-700 bg-slate-950/80 pl-10 pr-4 py-3 text-sm text-white placeholder-slate-500 focus:border-red-500 focus:ring-2 focus:ring-red-500/30 focus:outline-none transition-all shadow-inner"
+                        />
+                      </div>
                     </div>
                   </div>
 
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-medium text-slate-300">
+                  <div className="space-y-2">
+                    <label className="block text-xs font-semibold text-slate-200 tracking-wide">
                       Email Address <span className="text-red-500">*</span>
                     </label>
-                    <input
-                      type="email"
-                      required
-                      value={contactEmail}
-                      onChange={(e) => setContactEmail(e.target.value)}
-                      placeholder="e.g. alex@creatorstudio.example"
-                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-red-500 focus:outline-none"
-                    />
+                    <div className="relative">
+                      <div className="absolute inset-y-0 left-0 flex items-center pl-3.5 pointer-events-none text-slate-400">
+                        <Mail className="h-4 w-4" />
+                      </div>
+                      <input
+                        type="email"
+                        required
+                        value={contactEmail}
+                        onChange={(e) => setContactEmail(e.target.value)}
+                        placeholder="e.g. alex@creatorstudio.example"
+                        className="w-full rounded-xl border border-slate-700 bg-slate-950/80 pl-10 pr-4 py-3 text-sm text-white placeholder-slate-500 focus:border-red-500 focus:ring-2 focus:ring-red-500/30 focus:outline-none transition-all shadow-inner"
+                      />
+                    </div>
                   </div>
 
                   <button
                     type="submit"
                     disabled={contactSubmitting}
-                    className="w-full rounded-lg bg-red-600 px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-red-700 disabled:opacity-50 flex items-center justify-center gap-2 mt-2"
+                    className="w-full rounded-xl bg-gradient-to-r from-red-600 to-red-700 px-6 py-3.5 text-sm font-semibold text-white shadow-lg shadow-red-600/30 transition-all hover:from-red-500 hover:to-red-600 hover:shadow-red-600/50 disabled:opacity-50 flex items-center justify-center gap-2.5 mt-4"
                   >
-                    <span>{contactSubmitting ? 'Sending Enquiry...' : 'Submit Enquiry'}</span>
+                    <span>{contactSubmitting ? 'Sending Enquiry...' : 'Submit Priority Enquiry'}</span>
                     <ArrowRight className="h-4 w-4" />
                   </button>
                 </form>
