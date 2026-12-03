@@ -219,15 +219,16 @@ export const ChannelSearchModal: React.FC<ChannelSearchModalProps> = ({
         )}
         <button
           type="button"
-          disabled={importingId === ch.youtubeChannelId}
+          disabled={importingId === ch.youtubeChannelId || !ch.isOwnedByUser}
           onClick={() => handleConnectChannel(ch)}
-          className="rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap"
+          title={ch.isOwnedByUser ? 'Connect channel' : 'You must own or manage this channel to import it'}
+          className="rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
         >
           {importingId === ch.youtubeChannelId
             ? 'Connecting...'
             : ch.isOwnedByUser
               ? 'Manage & Post'
-              : 'Import & Manage'}
+              : 'Owner/Manager Required'}
         </button>
       </div>
     </div>

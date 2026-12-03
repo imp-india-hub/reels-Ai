@@ -1265,11 +1265,18 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
       return [];
     }
     const afterMarker = html.slice(start + marker.length);
-    const end = afterMarker.indexOf(";</script>");
+    let end = afterMarker.indexOf(";</script>");
+    if (end === -1) {
+      end = afterMarker.indexOf("</script>");
+    }
     if (end === -1) {
       return [];
     }
-    const initialData = JSON.parse(afterMarker.slice(0, end));
+    let jsonStr = afterMarker.slice(0, end).trim();
+    if (jsonStr.endsWith(";")) {
+      jsonStr = jsonStr.slice(0, -1);
+    }
+    const initialData = JSON.parse(jsonStr);
     const renderers = [];
     const seenIds = /* @__PURE__ */ new Set();
     const walk = (node) => {
@@ -1419,36 +1426,38 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
         const searchParsed = await safeParseUpstreamJson(searchRes);
         if (searchParsed.ok && searchParsed.data) {
           const channelIds = (searchParsed.data.items || []).map((i) => i.id?.channelId).filter((id) => Boolean(id));
-          if (channelIds.length === 0) {
-            res.json({ channels: [] });
-            return;
-          }
-          const detailsRes = await fetch(
-            `https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics,brandingSettings&id=${encodeURIComponent(
-              channelIds.join(",")
-            )}`,
-            { headers: { Authorization: `Bearer ${token}` } }
-          );
-          const detailsParsed = await safeParseUpstreamJson(detailsRes);
-          if (detailsParsed.ok && detailsParsed.data) {
-            const channels = (detailsParsed.data.items || []).map((item) => ({
-              youtubeChannelId: item.id,
-              name: item.snippet?.title || "Unnamed Channel",
-              handle: item.snippet?.customUrl || `@${item.id.slice(0, 8)}`,
-              description: item.snippet?.description || "",
-              avatarUrl: item.snippet?.thumbnails?.high?.url || item.snippet?.thumbnails?.default?.url || "/src/assets/images/channel_avatar_tech_1795938058741.jpg",
-              subscriberCount: formatSubscribers(item.statistics?.subscriberCount),
-              videoCount: item.statistics?.videoCount || "0",
-              isOwnedByUser: ownedIds.has(item.id)
-            }));
-            res.json({ channels });
-            return;
+          if (channelIds.length > 0) {
+            const detailsRes = await fetch(
+              `https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics,brandingSettings&id=${encodeURIComponent(
+                channelIds.join(",")
+              )}`,
+              { headers: { Authorization: `Bearer ${token}` } }
+            );
+            const detailsParsed = await safeParseUpstreamJson(detailsRes);
+            if (detailsParsed.ok && detailsParsed.data) {
+              const channels = (detailsParsed.data.items || []).map((item) => ({
+                youtubeChannelId: item.id,
+                name: item.snippet?.title || "Unnamed Channel",
+                handle: item.snippet?.customUrl || `@${item.id.slice(0, 8)}`,
+                description: item.snippet?.description || "",
+                avatarUrl: item.snippet?.thumbnails?.high?.url || item.snippet?.thumbnails?.default?.url || "/src/assets/images/channel_avatar_tech_1795938058741.jpg",
+                subscriberCount: formatSubscribers(item.statistics?.subscriberCount),
+                videoCount: item.statistics?.videoCount || "0",
+                isOwnedByUser: ownedIds.has(item.id)
+              }));
+              res.json({ channels });
+              return;
+            }
           }
         } else if (searchParsed.status === 403) {
           apiNotice = "YouTube Data API v3 is not enabled yet on Google Cloud project 959233333082. Showing live YouTube channel search results; enable YouTube Data API v3 in Google Cloud Console to push uploads directly.";
         }
       }
-      const publicChannels = await searchPublicYouTubeChannels(query, ownedIds);
+      let publicChannels = [];
+      try {
+        publicChannels = await searchPublicYouTubeChannels(query, ownedIds);
+      } catch {
+      }
       res.json({
         channels: publicChannels,
         ...apiNotice ? { apiNotice, enableApiUrl: ENABLE_YT_API_URL } : {}
@@ -1461,9 +1470,37 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
   });
   app2.post("/api/youtube/import-channel", async (req, res) => {
     const token = getYouTubeToken(req);
+    if (!token) {
+      res.status(401).json({
+        error: "Please sign in with Google to verify channel ownership or management before importing."
+      });
+      return;
+    }
     const { channel: incoming, importVideos = true } = req.body;
     if (!incoming?.youtubeChannelId || !incoming?.name) {
       res.status(400).json({ error: "Valid YouTube channel metadata is required." });
+      return;
+    }
+    try {
+      const mineRes = await fetch(
+        "https://www.googleapis.com/youtube/v3/channels?part=id&mine=true&maxResults=50",
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      const mineParsed = await safeParseUpstreamJson(mineRes);
+      const ownedIds = /* @__PURE__ */ new Set();
+      for (const c of mineParsed.data?.items || []) {
+        ownedIds.add(c.id);
+      }
+      if (!ownedIds.has(incoming.youtubeChannelId)) {
+        res.status(403).json({
+          error: "You can only import and manage channels that you own or manage."
+        });
+        return;
+      }
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Failed to verify channel ownership."
+      });
       return;
     }
     const db = readDb();

@@ -4,6 +4,7 @@ import {
   Bot,
   FileEdit,
   Image as ImageIcon,
+  Inbox,
   KeyRound,
   LayoutDashboard,
   Lock,
@@ -40,6 +41,7 @@ import {
 } from './components/AppPasswordGate';
 import { PublicHomePage } from './components/PublicHomePage';
 import { PrivacyPolicyPage } from './components/PrivacyPolicyPage';
+import { EnquiriesView } from './components/EnquiriesView';
 import type { PublicPageRoute } from './components/PublicHeaderFooter';
 import {
   safeFetchJson,
@@ -71,7 +73,7 @@ function writeLocalWorkspace(data: WorkspaceData): void {
   }
 }
 
-type NavTab = 'overview' | 'composer' | 'thumbnails' | 'agent' | 'settings';
+type NavTab = 'overview' | 'composer' | 'thumbnails' | 'agent' | 'settings' | 'enquiries';
 type AppView = 'home' | 'privacy' | 'terms' | 'studio';
 
 function resolveViewFromPath(pathname: string): AppView {
@@ -245,12 +247,25 @@ export default function App() {
     await logout();
     setAuthUser(null);
     setAccessToken(null);
+    try {
+      window.localStorage.removeItem(WORKSPACE_STORAGE_KEY);
+    } catch {
+      // Ignore
+    }
+    setWorkspace({ channels: [], posts: [] });
+    setActiveChannelId('');
   };
 
   const loadWorkspace = useCallback(async () => {
     setLoading(true);
     setErrorMsg(null);
     try {
+      if (!accessToken) {
+        setWorkspace({ channels: [], posts: [] });
+        setActiveChannelId('');
+        setLoading(false);
+        return;
+      }
       const local = readLocalWorkspace();
       if (local && local.channels.length > 0) {
         setWorkspace(local);
@@ -259,9 +274,12 @@ export default function App() {
             ? prev
             : local.channels[0]?.id || ''
         );
+        setLoading(false);
         return;
       }
-      const data = await safeFetchJson<WorkspaceData>('/api/workspace');
+      const data = await safeFetchJson<WorkspaceData>('/api/workspace', {
+        headers: { 'X-YouTube-Token': accessToken },
+      });
       updateWorkspace(data);
       setActiveChannelId((prev) =>
         prev && data.channels.some((c) => c.id === prev)
@@ -273,7 +291,7 @@ export default function App() {
     } finally {
       setLoading(false);
     }
-  }, [updateWorkspace]);
+  }, [accessToken, updateWorkspace]);
 
   const checkAuthStatus = useCallback(async () => {
     setAuthChecking(true);
@@ -308,7 +326,7 @@ export default function App() {
     if (appUnlocked) {
       loadWorkspace();
     }
-  }, [appUnlocked, loadWorkspace]);
+  }, [appUnlocked, accessToken, loadWorkspace]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -532,6 +550,7 @@ export default function App() {
     { id: 'composer', label: 'Post Composer & SEO', icon: FileEdit },
     { id: 'thumbnails', label: 'Thumbnail Studio', icon: ImageIcon },
     { id: 'agent', label: 'Page Agent', icon: Bot },
+    { id: 'enquiries', label: 'Enquiries & Leads', icon: Inbox },
     { id: 'settings', label: 'Channel Settings', icon: Settings },
   ];
 
@@ -914,17 +933,28 @@ export default function App() {
               <div className="h-72 animate-pulse rounded-xl border border-slate-200 bg-white" />
             </div>
           ) : !activeChannel ? (
-            <div className="rounded-xl border border-slate-200 bg-white p-12 text-center">
+            <div className="rounded-xl border border-slate-200 bg-white p-12 text-center space-y-4">
               <p className="text-sm font-semibold text-slate-900">
-                No YouTube channels found
+                {!accessToken
+                  ? 'Sign in with Google to view and manage your YouTube channels'
+                  : 'No YouTube channels found in workspace'}
               </p>
-              <button
-                type="button"
-                onClick={loadWorkspace}
-                className="mt-3 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white"
-              >
-                Reload Workspace
-              </button>
+              {!accessToken ? (
+                <GoogleSignInButton
+                  onClick={handleSignIn}
+                  disabled={signingIn}
+                  label={signingIn ? 'Authorizing...' : 'Sign in with Google'}
+                  className="mx-auto"
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setChannelSearchOpen(true)}
+                  className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white"
+                >
+                  Find Channel
+                </button>
+              )}
             </div>
           ) : (
             <>
@@ -1004,6 +1034,8 @@ export default function App() {
                   }}
                 />
               )}
+
+              {activeTab === 'enquiries' && <EnquiriesView />}
 
               {activeTab === 'settings' && (
                 <ChannelSettings

@@ -6,6 +6,7 @@ import {
   type PublicPageRoute,
 } from './PublicHeaderFooter';
 import heroCreatorStudioImg from '../assets/images/hero_creator_studio_1795951452402.jpg';
+import { safeFetchJson } from '../lib/api';
 
 interface PublicHomePageProps {
   isUnlocked: boolean;
@@ -56,6 +57,40 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
   onLoginClick,
 }) => {
   const [heroImgFailed, setHeroImgFailed] = useState(false);
+  const [contactName, setContactName] = useState('');
+  const [contactNumber, setContactNumber] = useState('');
+  const [contactEmail, setContactEmail] = useState('');
+  const [contactSubmitting, setContactSubmitting] = useState(false);
+  const [contactSuccess, setContactSuccess] = useState(false);
+  const [contactError, setContactError] = useState<string | null>(null);
+
+  const handleContactSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!contactName.trim() || !contactNumber.trim() || !contactEmail.trim()) {
+      setContactError('Please fill in Name, Number, and Email.');
+      return;
+    }
+    setContactSubmitting(true);
+    setContactError(null);
+    try {
+      await safeFetchJson('/api/contact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: contactName,
+          number: contactNumber,
+          email: contactEmail,
+        }),
+      });
+      setContactSuccess(true);
+    } catch (err) {
+      setContactError(
+        err instanceof Error ? err.message : 'Failed to submit enquiry. Please try again.'
+      );
+    } finally {
+      setContactSubmitting(false);
+    }
+  };
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
@@ -218,99 +253,102 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
           </div>
         </section>
 
-        {/* Benefits Section (Asymmetric Bento Grid) */}
+        {/* Benefits Section (Asymmetric Bento Grid with Detailed Time & Ease Benefits) */}
         <section id="benefits" className="border-y border-slate-200 bg-white">
           <div className="mx-auto max-w-[1200px] px-4 py-12 sm:px-6 lg:py-20">
-            <div className="max-w-2xl space-y-3">
-              <p className="text-xs font-semibold text-slate-500">
-                Platform Benefits
+            <div className="max-w-3xl space-y-3">
+              <p className="text-xs font-semibold text-red-600 uppercase tracking-wide">
+                Why Creators Choose TubePilot Studio
               </p>
               <h2
                 className="font-display text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl"
                 style={{ textWrap: 'balance' }}
               >
-                Built for creators managing live channels without extra overhead
+                Eliminate 4+ hours of manual overhead per release with frictionless publishing &amp; AI
               </h2>
+              <p className="text-sm leading-relaxed text-slate-600">
+                Managing a YouTube channel shouldn&rsquo;t mean jumping between five different tabs. TubePilot combines channel management, SEO copywriting, and direct publishing into one lightning-fast workspace designed for speed and simplicity.
+              </p>
             </div>
 
-            <div className="mt-10 grid grid-cols-1 gap-6 lg:grid-cols-3">
+            <div className="mt-12 grid grid-cols-1 gap-6 lg:grid-cols-3">
               {/* Wide Benefit 1 */}
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-7 lg:col-span-2 flex flex-col justify-between gap-5">
-                <div className="space-y-2.5">
-                  <p className="font-mono text-xs font-semibold tabular-nums text-red-600">
-                    01. Direct YouTube Publishing
-                  </p>
-                  <h3 className="font-display text-lg font-bold text-slate-900">
-                    Upload Videos, Update Live Metadata, and Push Thumbnails in One Flow
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-7 lg:col-span-2 flex flex-col justify-between gap-5 shadow-sm">
+                <div className="space-y-3">
+                  <div className="inline-flex items-center gap-2 rounded-full bg-red-100 px-3 py-1 text-xs font-semibold text-red-700">
+                    <span>Time Benefit: Save 4+ Hours Per Week</span>
+                  </div>
+                  <h3 className="font-display text-lg font-bold text-slate-900 sm:text-xl">
+                    Zero Context Switching: Push Videos &amp; Thumbnails in One Unified Click
                   </h3>
                   <p className="text-sm leading-relaxed text-slate-600">
-                    Sign in with Google to import your live YouTube channels and published videos. Push new 16:9 uploads or 9:16 Shorts directly as Private, Unlisted, or Public, update existing titles and tags, and attach JPEG thumbnails directly via YouTube&rsquo;s upload endpoint.
+                    Stop bouncing back and forth between text editors, graphic design software, and YouTube Studio. Sign in once with Google to import your channels instantly, schedule or push 16:9 widescreen videos and 9:16 vertical Shorts directly (Public, Unlisted, or Private), update tags, and attach custom JPEG thumbnails in seconds.
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600">
-                  <span>Channel auto-sync on sign-in</span>
+                <div className="flex flex-wrap items-center gap-4 text-xs font-medium text-slate-700 border-t border-slate-200/60 pt-4">
+                  <span>⚡ Cuts publishing prep to &lt; 60 seconds</span>
                   <span aria-hidden="true">·</span>
-                  <span>Live video metadata updates</span>
+                  <span>🔄 Real-time live YouTube API sync</span>
                   <span aria-hidden="true">·</span>
-                  <span>Automatic 9:16 / 16:9 thumbnail fallback</span>
+                  <span>🛡️ Automatic 9:16 to 16:9 aspect fallback</span>
                 </div>
               </div>
 
               {/* Narrow Benefit 2 */}
-              <div className="rounded-xl border border-slate-200 bg-white p-7 flex flex-col justify-between gap-5">
-                <div className="space-y-2.5">
+              <div className="rounded-xl border border-slate-200 bg-white p-7 flex flex-col justify-between gap-5 shadow-sm">
+                <div className="space-y-3">
                   <p className="font-mono text-xs font-semibold tabular-nums text-red-600">
-                    02. Search-Focused SEO
+                    02. Instant AI SEO &amp; Tags
                   </p>
                   <h3 className="font-display text-lg font-bold text-slate-900">
-                    Titles, Chapters &amp; Tags Tuned to Your Niche
+                    High-Ranking Titles &amp; Chapters in One Click
                   </h3>
                   <p className="text-sm leading-relaxed text-slate-600">
-                    Generate alternative title angles, timestamped chapters, pinned comment hooks, and high-intent tags grounded in each channel&rsquo;s target audience and voice.
+                    Instantly generate optimized 60-character titles, searchable description hooks, timestamped chapters, and max-character tags tailored precisely to your channel&rsquo;s niche.
                   </p>
                 </div>
-                <p className="text-xs text-slate-500">
-                  Includes Page Agent actions for batch queue optimization.
+                <p className="text-xs text-slate-500 font-medium">
+                  Eliminates guesswork and keyword research fatigue.
                 </p>
               </div>
 
               {/* Narrow Benefit 3 */}
-              <div className="rounded-xl border border-slate-200 bg-white p-7 flex flex-col justify-between gap-5">
-                <div className="space-y-2.5">
+              <div className="rounded-xl border border-slate-200 bg-white p-7 flex flex-col justify-between gap-5 shadow-sm">
+                <div className="space-y-3">
                   <p className="font-mono text-xs font-semibold tabular-nums text-red-600">
-                    03. Thumbnail Studio
+                    03. Fast Thumbnail Studio
                   </p>
                   <h3 className="font-display text-lg font-bold text-slate-900">
-                    Canvas Designer With Live Safe-Zone Previews
+                    Design &amp; Push High-CTR Thumbnails
                   </h3>
                   <p className="text-sm leading-relaxed text-slate-600">
-                    Compose high-contrast headlines, adjust scrims and accents, preview how your frame crops on mobile feeds, and push directly to any live video ID.
+                    Create striking widescreen or vertical thumbnails with bold typography, custom color presets, and automatic mobile safe-zone previews. Push straight to your video ID instantly.
                   </p>
                 </div>
-                <p className="text-xs text-slate-500">
-                  Exports 1280×720 (16:9) and 1080×1920 (9:16) JPEG assets.
+                <p className="text-xs text-slate-500 font-medium">
+                  No Photoshop required; production-ready instantly.
                 </p>
               </div>
 
               {/* Wide Benefit 4 */}
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-7 lg:col-span-2 flex flex-col justify-between gap-5">
-                <div className="space-y-2.5">
-                  <p className="font-mono text-xs font-semibold tabular-nums text-red-600">
-                    04. Creator-Owned Privacy &amp; Security
-                  </p>
-                  <h3 className="font-display text-lg font-bold text-slate-900">
-                    Browser-Local Workspace With Memory-Only OAuth Sessions
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-7 lg:col-span-2 flex flex-col justify-between gap-5 shadow-sm">
+                <div className="space-y-3">
+                  <div className="inline-flex items-center gap-2 rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-800">
+                    <span>Absolute Security &amp; Control</span>
+                  </div>
+                  <h3 className="font-display text-lg font-bold text-slate-900 sm:text-xl">
+                    Secure Manager Collaboration &amp; Browser-Local Privacy
                   </h3>
                   <p className="text-sm leading-relaxed text-slate-600">
-                    Your channel drafts stay locally in your browser rather than external third-party storage, while Google/YouTube OAuth tokens stay strictly in memory and vanish when you sign out or close the tab.
+                    Channel managers and editors can sign in securely with their own Google accounts to verify ownership and publish. All draft data stays locally in your browser, and OAuth tokens live only in temporary memory with zero server-side credential storage.
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600">
-                  <span>Zero credential persistence</span>
+                <div className="flex flex-wrap items-center gap-4 text-xs font-medium text-slate-700 border-t border-slate-200/60 pt-4">
+                  <span>👥 Built for channel owners &amp; managers</span>
                   <span aria-hidden="true">·</span>
-                  <span>Server-verified studio password lock</span>
+                  <span>🔒 Memory-only OAuth tokens</span>
                   <span aria-hidden="true">·</span>
-                  <span>Google Limited Use compliant</span>
+                  <span>🔑 Server-protected studio password lock</span>
                 </div>
               </div>
             </div>
@@ -380,6 +418,106 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
                   </button>
                 </div>
               </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Contact / Enquiry Form Section */}
+        <section id="contact" className="border-t border-slate-200 bg-slate-900 text-white py-16 sm:py-24">
+          <div className="mx-auto max-w-[800px] px-4 sm:px-6">
+            <div className="text-center space-y-3 mb-10">
+              <p className="text-xs font-semibold tracking-wide text-red-500 uppercase">
+                Get in Touch &amp; Creator Enquiries
+              </p>
+              <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight">
+                Have questions or need custom workflow onboarding?
+              </h2>
+              <p className="text-sm text-slate-300 max-w-lg mx-auto">
+                Leave your details below and our team will get back to you with creator scaling advice and studio setup support.
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-slate-800 bg-slate-800/80 p-6 sm:p-10 shadow-xl">
+              {contactSuccess ? (
+                <div className="text-center py-8 space-y-3">
+                  <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-400" />
+                  <h3 className="text-lg font-bold">Enquiry Received Successfully!</h3>
+                  <p className="text-sm text-slate-300 max-w-sm mx-auto">
+                    Thank you, {contactName}. We have captured your contact information and will reach out to you shortly.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setContactSuccess(false);
+                      setContactName('');
+                      setContactNumber('');
+                      setContactEmail('');
+                    }}
+                    className="mt-4 rounded-lg bg-red-600 px-5 py-2.5 text-xs font-semibold text-white hover:bg-red-700 transition-colors"
+                  >
+                    Submit Another Enquiry
+                  </button>
+                </div>
+              ) : (
+                <form onSubmit={handleContactSubmit} className="space-y-4">
+                  {contactError && (
+                    <div className="rounded-lg bg-red-950/60 border border-red-800 p-3 text-xs text-red-300">
+                      {contactError}
+                    </div>
+                  )}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-medium text-slate-300">
+                        Your Name <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={contactName}
+                        onChange={(e) => setContactName(e.target.value)}
+                        placeholder="e.g. Alex Morgan"
+                        className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-red-500 focus:outline-none"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-medium text-slate-300">
+                        Phone Number <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="tel"
+                        required
+                        value={contactNumber}
+                        onChange={(e) => setContactNumber(e.target.value)}
+                        placeholder="e.g. +1 (555) 019-2834"
+                        className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-red-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-medium text-slate-300">
+                      Email Address <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      value={contactEmail}
+                      onChange={(e) => setContactEmail(e.target.value)}
+                      placeholder="e.g. alex@creatorstudio.example"
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-red-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={contactSubmitting}
+                    className="w-full rounded-lg bg-red-600 px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-red-700 disabled:opacity-50 flex items-center justify-center gap-2 mt-2"
+                  >
+                    <span>{contactSubmitting ? 'Sending Enquiry...' : 'Submit Enquiry'}</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                </form>
+              )}
             </div>
           </div>
         </section>
