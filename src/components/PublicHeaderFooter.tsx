@@ -161,7 +161,7 @@ export const PublicFooter: React.FC<PublicFooterProps> = ({
         <div className="grid grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-12 lg:items-center">
           <div className="space-y-3 lg:col-span-6">
             <div className="flex flex-wrap items-center gap-2.5">
-              <span className="flex h-3 w-3 rounded-full bg-red-600 animate-pulse" />
+              <span className="flex h-3 w-3 rounded-full bg-orange-500 animate-pulse" />
               <span className="font-display text-base font-extrabold tracking-tight text-white">
                 TubePilot Studio
               </span>
@@ -177,7 +177,7 @@ export const PublicFooter: React.FC<PublicFooterProps> = ({
                 <span>Support:</span>
                 <a
                   href="mailto:impressionschoolsindia@gmail.com"
-                  className="text-red-400 hover:text-red-300 font-semibold underline underline-offset-2"
+                  className="text-orange-400 hover:text-orange-300 font-semibold underline underline-offset-2"
                 >
                   impressionschoolsindia@gmail.com
                 </a>
@@ -214,7 +214,7 @@ export const PublicFooter: React.FC<PublicFooterProps> = ({
               <button
                 type="button"
                 onClick={onLoginClick}
-                className="rounded-xl bg-red-600 px-4.5 py-2.5 font-semibold text-white hover:bg-red-700 transition-all shadow-lg shadow-red-600/30"
+                className="rounded-xl bg-blue-600 px-4.5 py-2.5 font-semibold text-white hover:bg-blue-700 transition-all shadow-lg shadow-blue-600/30"
               >
                 Studio Login
               </button>
