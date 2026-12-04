@@ -156,50 +156,74 @@ export const PublicFooter: React.FC<PublicFooterProps> = ({
   onLoginClick,
 }) => {
   return (
-    <footer className="border-t border-slate-200 bg-white">
-      <div className="mx-auto flex max-w-[1200px] flex-col gap-6 px-4 py-10 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-        <div className="space-y-1">
-          <p className="font-display text-sm font-bold text-slate-900">
-            TubePilot Studio
-          </p>
-          <p className="text-xs text-slate-500">
-            YouTube Channel &amp; Video Publishing Workspace · Contact: impressionschoolsindia@gmail.com
-          </p>
-        </div>
+    <footer className="border-t border-slate-200 bg-gradient-to-b from-slate-900 to-slate-950 text-white">
+      <div className="mx-auto max-w-[1200px] px-4 py-12 sm:px-6 lg:py-16">
+        <div className="grid grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-12 lg:items-center">
+          <div className="space-y-3 lg:col-span-6">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="flex h-3 w-3 rounded-full bg-red-600 animate-pulse" />
+              <span className="font-display text-base font-extrabold tracking-tight text-white">
+                TubePilot Studio
+              </span>
+              <span className="text-xs text-slate-400 font-medium">
+                · A Brand from the DMN Group, India
+              </span>
+            </div>
+            <p className="text-xs sm:text-sm text-slate-300 leading-relaxed max-w-md">
+              The premier YouTube channel management agent supporting multi-channel switching, live YouTube search &amp; video import, AI SEO tags, and direct video &amp; thumbnail publishing.
+            </p>
+            <div>
+              <span className="inline-flex items-center gap-2 rounded-xl bg-slate-800/90 border border-slate-700 px-3.5 py-2 text-xs text-slate-300 font-mono shadow-inner">
+                <span>Support:</span>
+                <a
+                  href="mailto:impressionschoolsindia@gmail.com"
+                  className="text-red-400 hover:text-red-300 font-semibold underline underline-offset-2"
+                >
+                  impressionschoolsindia@gmail.com
+                </a>
+              </span>
+            </div>
+          </div>
 
-        <nav
-          aria-label="Footer navigation"
-          className="flex flex-wrap items-center gap-5 text-xs font-medium text-slate-600 sm:gap-6"
-        >
-          <button
-            type="button"
-            onClick={() => onNavigate('home')}
-            className="min-h-[36px] hover:text-slate-900 hover:underline underline-offset-4 whitespace-nowrap shrink-0"
-          >
-            Home
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('privacy')}
-            className="min-h-[36px] hover:text-slate-900 hover:underline underline-offset-4 whitespace-nowrap shrink-0"
-          >
-            Privacy Policy
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('terms')}
-            className="min-h-[36px] hover:text-slate-900 hover:underline underline-offset-4 whitespace-nowrap shrink-0"
-          >
-            Terms of Service
-          </button>
-          <button
-            type="button"
-            onClick={onLoginClick}
-            className="min-h-[36px] font-semibold text-slate-900 hover:underline underline-offset-4 whitespace-nowrap shrink-0"
-          >
-            Studio Login
-          </button>
-        </nav>
+          <div className="flex flex-col sm:items-end justify-center space-y-4 lg:col-span-6">
+            <nav
+              aria-label="Footer navigation"
+              className="flex flex-wrap items-center gap-2.5 sm:gap-3 text-xs font-medium text-slate-300"
+            >
+              <button
+                type="button"
+                onClick={() => onNavigate('home')}
+                className="rounded-xl bg-slate-800/60 border border-slate-700/80 px-4 py-2.5 hover:bg-slate-800 hover:text-white transition-all shadow-sm"
+              >
+                Home
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('privacy')}
+                className="rounded-xl bg-slate-800/60 border border-slate-700/80 px-4 py-2.5 hover:bg-slate-800 hover:text-white transition-all shadow-sm"
+              >
+                Privacy Policy
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('terms')}
+                className="rounded-xl bg-slate-800/60 border border-slate-700/80 px-4 py-2.5 hover:bg-slate-800 hover:text-white transition-all shadow-sm"
+              >
+                Terms of Service
+              </button>
+              <button
+                type="button"
+                onClick={onLoginClick}
+                className="rounded-xl bg-red-600 px-4.5 py-2.5 font-semibold text-white hover:bg-red-700 transition-all shadow-lg shadow-red-600/30"
+              >
+                Studio Login
+              </button>
+            </nav>
+            <p className="text-[11px] text-slate-400">
+              &copy; {new Date().getFullYear()} TubePilot Studio. All rights reserved.
+            </p>
+          </div>
+        </div>
       </div>
     </footer>
   );
