@@ -108,9 +108,10 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
             <div className="grid grid-cols-1 items-stretch gap-10 lg:grid-cols-12">
               <div className="flex flex-col justify-between gap-6 lg:col-span-6">
                 <div className="space-y-5">
-                  <p className="text-xs font-semibold tracking-wide text-red-600">
-                    YouTube Creator Publishing &amp; SEO Workspace
-                  </p>
+                  <div className="inline-flex items-center gap-2 rounded-full bg-amber-50 px-3.5 py-1 text-xs font-semibold text-orange-600 border border-amber-200/80 shadow-sm animate-pulse">
+                    <span className="h-2 w-2 rounded-full bg-orange-500" />
+                    <span>YouTube Creator Publishing &amp; SEO Workspace</span>
+                  </div>
                   <h1
                     className="font-display font-extrabold tracking-tight text-slate-900"
                     style={{
@@ -119,7 +120,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
                       textWrap: 'balance',
                     }}
                   >
-                    Plan, optimize, and publish directly to YouTube.
+                    Plan, optimize, and <span className="bg-gradient-to-r from-blue-600 via-orange-500 to-yellow-500 bg-clip-text text-transparent">publish directly</span> to YouTube.
                   </h1>
                   <p className="max-w-xl text-base leading-relaxed text-slate-600">
                     TubePilot Studio brings live YouTube channel import, Shorts and 16:9 SEO writing, thumbnail design, and direct video publishing into one workspace—without storing your Google credentials on third-party servers.
@@ -130,7 +131,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
                   <button
                     type="button"
                     onClick={onLoginClick}
-                    className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-red-700 whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-blue-700 px-6 py-3.5 text-sm font-semibold text-white shadow-lg shadow-blue-600/30 transition-all hover:from-blue-500 hover:to-blue-600 hover:scale-[1.02] whitespace-nowrap shrink-0"
                   >
                     <span>{isUnlocked ? 'Enter TubePilot Studio' : 'Login to Studio'}</span>
                     <ArrowRight className="h-4 w-4" />
@@ -138,7 +139,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
                   <button
                     type="button"
                     onClick={() => onNavigate('privacy')}
-                    className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+                    className="rounded-xl border border-slate-200 bg-white px-5 py-3.5 text-sm font-medium text-slate-700 transition-all hover:bg-slate-50 hover:border-slate-300 whitespace-nowrap shrink-0"
                   >
                     Privacy Policy
                   </button>
@@ -146,14 +147,14 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
               </div>
 
               <div className="lg:col-span-6">
-                <div className="relative h-full min-h-[280px] overflow-hidden rounded-2xl border border-slate-200 bg-slate-900">
+                <div className="relative h-full min-h-[280px] overflow-hidden rounded-2xl border border-slate-200/80 bg-slate-900 shadow-2xl animate-float">
                   {!heroImgFailed ? (
                     <img
                       src={HERO_IMAGE_PATH}
                       alt="Creator studio workstation displaying video editing timeline and channel analytics"
                       referrerPolicy="no-referrer"
                       onError={() => setHeroImgFailed(true)}
-                      className="h-full w-full object-cover lg:h-full"
+                      className="h-full w-full object-cover lg:h-full transform hover:scale-105 transition-transform duration-700"
                     />
                   ) : (
                     <div className="flex h-full min-h-[300px] flex-col items-center justify-center gap-3 bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 p-8 text-center text-white">
@@ -227,11 +228,11 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
             {CHALLENGES.map((item) => (
               <div
                 key={item.index}
-                className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-6 space-y-5"
+                className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-6 space-y-5 hover:-translate-y-1.5 hover:shadow-xl hover:border-orange-300 transition-all duration-300"
               >
                 <div className="space-y-2.5">
                   <div className="flex items-baseline gap-2.5">
-                    <span className="font-mono text-xs font-semibold tabular-nums text-red-600">
+                    <span className="font-mono text-xs font-semibold tabular-nums text-orange-600">
                       {item.index}
                     </span>
                     <h3 className="font-display text-base font-bold text-slate-900">
@@ -257,7 +258,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
         <section id="benefits" className="border-y border-slate-200 bg-white">
           <div className="mx-auto max-w-[1200px] px-4 py-12 sm:px-6 lg:py-20">
             <div className="max-w-3xl space-y-3">
-              <p className="text-xs font-semibold text-red-600 uppercase tracking-wide">
+              <p className="text-xs font-semibold text-orange-600 uppercase tracking-wide">
                 Why Creators Choose TubePilot Studio
               </p>
               <h2
@@ -275,7 +276,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
               {/* Wide Benefit 1 */}
               <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-7 lg:col-span-2 flex flex-col justify-between gap-5 shadow-sm">
                 <div className="space-y-3">
-                  <div className="inline-flex items-center gap-2 rounded-full bg-red-100 px-3 py-1 text-xs font-semibold text-red-700">
+                  <div className="inline-flex items-center gap-2 rounded-full bg-orange-100 px-3 py-1 text-xs font-semibold text-orange-700">
                     <span>Time Benefit: Save 4+ Hours Per Week</span>
                   </div>
                   <h3 className="font-display text-lg font-bold text-slate-900 sm:text-xl">
@@ -297,7 +298,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
               {/* Narrow Benefit 2 */}
               <div className="rounded-xl border border-slate-200 bg-white p-7 flex flex-col justify-between gap-5 shadow-sm">
                 <div className="space-y-3">
-                  <p className="font-mono text-xs font-semibold tabular-nums text-red-600">
+                  <p className="font-mono text-xs font-semibold tabular-nums text-orange-600">
                     02. Instant AI SEO &amp; Tags
                   </p>
                   <h3 className="font-display text-lg font-bold text-slate-900">
@@ -315,7 +316,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
               {/* Narrow Benefit 3 */}
               <div className="rounded-xl border border-slate-200 bg-white p-7 flex flex-col justify-between gap-5 shadow-sm">
                 <div className="space-y-3">
-                  <p className="font-mono text-xs font-semibold tabular-nums text-red-600">
+                  <p className="font-mono text-xs font-semibold tabular-nums text-orange-600">
                     03. Fast Thumbnail Studio
                   </p>
                   <h3 className="font-display text-lg font-bold text-slate-900">
@@ -333,7 +334,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
               {/* Wide Benefit 4 */}
               <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-7 lg:col-span-2 flex flex-col justify-between gap-5 shadow-sm">
                 <div className="space-y-3">
-                  <div className="inline-flex items-center gap-2 rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-800">
+                  <div className="inline-flex items-center gap-2 rounded-full bg-blue-100 px-3 py-1 text-xs font-semibold text-blue-800">
                     <span>Absolute Security &amp; Control</span>
                   </div>
                   <h3 className="font-display text-lg font-bold text-slate-900 sm:text-xl">
