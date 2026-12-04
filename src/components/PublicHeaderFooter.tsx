@@ -77,7 +77,7 @@ export const PublicHeader: React.FC<PublicHeaderProps> = ({
           <button
             type="button"
             onClick={onLoginClick}
-            className="min-h-[40px] rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800 whitespace-nowrap shrink-0"
+            className="min-h-[40px] rounded-xl bg-blue-600 px-4.5 py-2 text-xs font-semibold text-white shadow-md shadow-blue-600/30 transition-all hover:bg-blue-700 whitespace-nowrap shrink-0"
           >
             {isUnlocked ? 'Open Studio' : 'Login'}
           </button>
