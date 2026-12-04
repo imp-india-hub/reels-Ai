@@ -424,12 +424,12 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
         </section>
 
         {/* Contact / Enquiry Form Section */}
-        <section id="contact" className="relative border-t border-slate-200 bg-slate-950 text-white py-20 sm:py-28 overflow-hidden">
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(220,38,38,0.12),transparent_50%)] pointer-events-none" />
+        <section id="contact" className="relative border-t border-slate-200 bg-gradient-to-br from-blue-950 via-slate-900 to-orange-950 text-white py-20 sm:py-28 overflow-hidden">
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(249,115,22,0.15),transparent_50%)] pointer-events-none" />
           <div className="relative mx-auto max-w-[840px] px-4 sm:px-6">
             <div className="text-center space-y-3.5 mb-12">
-              <div className="inline-flex items-center gap-2 rounded-full bg-red-950/80 border border-red-800/60 px-3.5 py-1 text-xs font-semibold text-red-400">
-                <Sparkles className="h-3.5 w-3.5 text-red-500" />
+              <div className="inline-flex items-center gap-2 rounded-full bg-blue-950/80 border border-blue-700/60 px-3.5 py-1 text-xs font-semibold text-amber-400">
+                <Sparkles className="h-3.5 w-3.5 text-orange-400" />
                 <span>Priority Creator Support &amp; Enquiries</span>
               </div>
               <h2 className="font-display text-2xl sm:text-4xl font-extrabold tracking-tight">
@@ -440,8 +440,8 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
               </p>
             </div>
 
-            <div className="relative rounded-2xl border border-slate-800 bg-gradient-to-br from-slate-900 via-slate-900 to-slate-950 p-6 sm:p-10 shadow-2xl overflow-hidden">
-              <div className="absolute -right-24 -top-24 h-64 w-64 rounded-full bg-red-600/15 blur-3xl pointer-events-none" />
+            <div className="relative rounded-2xl border border-blue-800/60 bg-slate-900/90 p-6 sm:p-10 shadow-2xl overflow-hidden backdrop-blur-md">
+              <div className="absolute -right-24 -top-24 h-64 w-64 rounded-full bg-orange-600/20 blur-3xl pointer-events-none" />
               
               {contactSuccess ? (
                 <div className="text-center py-10 space-y-4 animate-fadeIn">
@@ -460,7 +460,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
                       setContactNumber('');
                       setContactEmail('');
                     }}
-                    className="mt-4 rounded-xl bg-red-600 px-6 py-3 text-xs font-semibold text-white hover:bg-red-700 transition-all shadow-lg shadow-red-600/30"
+                    className="mt-4 rounded-xl bg-orange-600 px-6 py-3 text-xs font-semibold text-white hover:bg-orange-700 transition-all shadow-lg shadow-orange-600/30"
                   >
                     Submit Another Enquiry
                   </button>
@@ -468,7 +468,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
               ) : (
                 <form onSubmit={handleContactSubmit} className="space-y-5">
                   {contactError && (
-                    <div className="rounded-xl bg-red-950/80 border border-red-800 p-4 text-xs text-red-300 shadow-md">
+                    <div className="rounded-xl bg-orange-950/80 border border-orange-800 p-4 text-xs text-orange-300 shadow-md">
                       {contactError}
                     </div>
                   )}
@@ -476,7 +476,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                     <div className="space-y-2">
                       <label className="block text-xs font-semibold text-slate-200 tracking-wide">
-                        Your Name <span className="text-red-500">*</span>
+                        Your Name <span className="text-orange-500">*</span>
                       </label>
                       <div className="relative">
                         <div className="absolute inset-y-0 left-0 flex items-center pl-3.5 pointer-events-none text-slate-400">
@@ -488,14 +488,14 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
                           value={contactName}
                           onChange={(e) => setContactName(e.target.value)}
                           placeholder="e.g. Alex Morgan"
-                          className="w-full rounded-xl border border-slate-700 bg-slate-950/80 pl-10 pr-4 py-3 text-sm text-white placeholder-slate-500 focus:border-red-500 focus:ring-2 focus:ring-red-500/30 focus:outline-none transition-all shadow-inner"
+                          className="w-full rounded-xl border border-slate-700 bg-slate-950/80 pl-10 pr-4 py-3 text-sm text-white placeholder-slate-500 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/30 focus:outline-none transition-all shadow-inner"
                         />
                       </div>
                     </div>
 
                     <div className="space-y-2">
                       <label className="block text-xs font-semibold text-slate-200 tracking-wide">
-                        Phone Number <span className="text-red-500">*</span>
+                        Phone Number <span className="text-orange-500">*</span>
                       </label>
                       <div className="relative">
                         <div className="absolute inset-y-0 left-0 flex items-center pl-3.5 pointer-events-none text-slate-400">
@@ -507,7 +507,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
                           value={contactNumber}
                           onChange={(e) => setContactNumber(e.target.value)}
                           placeholder="e.g. +1 (555) 019-2834"
-                          className="w-full rounded-xl border border-slate-700 bg-slate-950/80 pl-10 pr-4 py-3 text-sm text-white placeholder-slate-500 focus:border-red-500 focus:ring-2 focus:ring-red-500/30 focus:outline-none transition-all shadow-inner"
+                          className="w-full rounded-xl border border-slate-700 bg-slate-950/80 pl-10 pr-4 py-3 text-sm text-white placeholder-slate-500 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/30 focus:outline-none transition-all shadow-inner"
                         />
                       </div>
                     </div>
@@ -515,7 +515,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
 
                   <div className="space-y-2">
                     <label className="block text-xs font-semibold text-slate-200 tracking-wide">
-                      Email Address <span className="text-red-500">*</span>
+                      Email Address <span className="text-orange-500">*</span>
                     </label>
                     <div className="relative">
                       <div className="absolute inset-y-0 left-0 flex items-center pl-3.5 pointer-events-none text-slate-400">
@@ -527,7 +527,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
                         value={contactEmail}
                         onChange={(e) => setContactEmail(e.target.value)}
                         placeholder="e.g. alex@creatorstudio.example"
-                        className="w-full rounded-xl border border-slate-700 bg-slate-950/80 pl-10 pr-4 py-3 text-sm text-white placeholder-slate-500 focus:border-red-500 focus:ring-2 focus:ring-red-500/30 focus:outline-none transition-all shadow-inner"
+                        className="w-full rounded-xl border border-slate-700 bg-slate-950/80 pl-10 pr-4 py-3 text-sm text-white placeholder-slate-500 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/30 focus:outline-none transition-all shadow-inner"
                       />
                     </div>
                   </div>
@@ -535,7 +535,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
                   <button
                     type="submit"
                     disabled={contactSubmitting}
-                    className="w-full rounded-xl bg-gradient-to-r from-red-600 to-red-700 px-6 py-3.5 text-sm font-semibold text-white shadow-lg shadow-red-600/30 transition-all hover:from-red-500 hover:to-red-600 hover:shadow-red-600/50 disabled:opacity-50 flex items-center justify-center gap-2.5 mt-4"
+                    className="w-full rounded-xl bg-gradient-to-r from-blue-600 to-orange-600 px-6 py-3.5 text-sm font-semibold text-white shadow-lg shadow-orange-600/30 transition-all hover:from-blue-500 hover:to-orange-500 hover:shadow-orange-600/50 disabled:opacity-50 flex items-center justify-center gap-2.5 mt-4"
                   >
                     <span>{contactSubmitting ? 'Sending Enquiry...' : 'Submit Priority Enquiry'}</span>
                     <ArrowRight className="h-4 w-4" />
