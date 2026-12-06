@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import dotenv from 'dotenv';
 import fs from 'fs';
 import path from 'path';
+import nodemailer from 'nodemailer';
 import { FunctionDeclaration, GoogleGenAI, Type } from '@google/genai';
 import type { VideoPost, WorkspaceData, YouTubeChannel } from './src/types';
 
@@ -14,6 +15,225 @@ const AUTH_FILE = path.join(DATA_DIR, 'app-auth.json');
 let memoryDb: WorkspaceData | null = null;
 let claimedPasswordHashMemory: string | null = null;
 let setupInProgress = false;
+
+interface StoredEnquiry {
+  id: string;
+  name: string;
+  number: string;
+  email: string;
+  createdAt: string;
+  emailSent?: boolean;
+}
+
+const MAX_STORED_ENQUIRIES = 500;
+const memoryEnquiries: StoredEnquiry[] = [];
+const contactRateLimitMap = new Map<string, number[]>();
+const CONTACT_RATE_WINDOW_MS = 15 * 60 * 1000;
+const CONTACT_RATE_MAX_REQUESTS = 10;
+const SIMPLE_EMAIL_REGEX = /^[^\s@<>()[\]\\,;:\s@"]+@[^\s@<>()[\]\\,;:\s@"]+\.[^\s@<>()[\]\\,;:\s@"]{2,}$/;
+
+function stripHeaderNewlines(value: string): string {
+  return value.replace(/[\r\n]+/g, ' ').trim();
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function checkContactRateLimit(ip: string): boolean {
+  const now = Date.now();
+  const timestamps = (contactRateLimitMap.get(ip) ?? []).filter(
+    (ts) => now - ts < CONTACT_RATE_WINDOW_MS
+  );
+  if (timestamps.length >= CONTACT_RATE_MAX_REQUESTS) {
+    contactRateLimitMap.set(ip, timestamps);
+    return false;
+  }
+  timestamps.push(now);
+  contactRateLimitMap.set(ip, timestamps);
+  if (contactRateLimitMap.size > 1000) {
+    for (const [key, list] of contactRateLimitMap.entries()) {
+      if (list.every((ts) => now - ts >= CONTACT_RATE_WINDOW_MS)) {
+        contactRateLimitMap.delete(key);
+      }
+    }
+  }
+  return true;
+}
+
+function loadEnquiriesFromDisk(): StoredEnquiry[] {
+  try {
+    const enquiriesFile = path.resolve(DATA_DIR, 'enquiries.json');
+    if (fs.existsSync(enquiriesFile)) {
+      const raw = fs.readFileSync(enquiriesFile, 'utf-8');
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed as StoredEnquiry[];
+    }
+  } catch {
+    // Serverless read-only fallback
+  }
+  return [];
+}
+
+function persistEnquiry(enquiry: StoredEnquiry): void {
+  const existingMemIdx = memoryEnquiries.findIndex((item) => item.id === enquiry.id);
+  if (existingMemIdx >= 0) {
+    memoryEnquiries[existingMemIdx] = enquiry;
+  } else {
+    memoryEnquiries.unshift(enquiry);
+    if (memoryEnquiries.length > MAX_STORED_ENQUIRIES) {
+      memoryEnquiries.length = MAX_STORED_ENQUIRIES;
+    }
+  }
+
+  try {
+    const enquiriesFile = path.resolve(DATA_DIR, 'enquiries.json');
+    const list = loadEnquiriesFromDisk();
+    const existingIdx = list.findIndex((item) => item.id === enquiry.id);
+    if (existingIdx >= 0) {
+      list[existingIdx] = enquiry;
+    } else {
+      list.unshift(enquiry);
+    }
+    if (list.length > MAX_STORED_ENQUIRIES) {
+      list.length = MAX_STORED_ENQUIRIES;
+    }
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    fs.writeFileSync(enquiriesFile, JSON.stringify(list, null, 2), 'utf-8');
+  } catch {
+    // Serverless read-only fallback
+  }
+}
+
+async function sendEnquiryNotificationEmail(enquiry: StoredEnquiry): Promise<boolean> {
+  const targetEmail = stripHeaderNewlines(
+    process.env.CONTACT_TO_EMAIL?.trim() || 'impressionschoolsindia@gmail.com'
+  );
+  if (!SIMPLE_EMAIL_REGEX.test(targetEmail)) {
+    console.warn('[TubePilot Enquiry] Invalid CONTACT_TO_EMAIL configuration.');
+    return false;
+  }
+
+  const safeNameHeader = stripHeaderNewlines(enquiry.name);
+  const safeReplyTo = stripHeaderNewlines(enquiry.email);
+  const subject = `New TubePilot Studio Demo Enquiry — ${safeNameHeader}`;
+  const text = [
+    'New demo enquiry received from TubePilot Studio:',
+    '',
+    `Name: ${enquiry.name}`,
+    `Phone Number: ${enquiry.number}`,
+    `Email: ${enquiry.email}`,
+    `Submitted At: ${enquiry.createdAt}`,
+    `Enquiry ID: ${enquiry.id}`,
+  ].join('\n');
+
+  const html = `
+    <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;border:1px solid #bfdbfe;border-radius:12px;overflow:hidden;">
+      <div style="background:linear-gradient(90deg,#1d4ed8,#f97316);padding:18px 24px;color:#ffffff;">
+        <h2 style="margin:0;font-size:18px;">New TubePilot Studio Enquiry</h2>
+        <p style="margin:4px 0 0;font-size:12px;color:#fef3c7;">Captured from your public homepage form</p>
+      </div>
+      <div style="padding:22px 24px;background:#ffffff;color:#172554;font-size:14px;line-height:1.6;">
+        <p style="margin:0 0 10px;"><strong>Name:</strong> ${escapeHtml(enquiry.name)}</p>
+        <p style="margin:0 0 10px;"><strong>Phone Number:</strong> ${escapeHtml(enquiry.number)}</p>
+        <p style="margin:0 0 10px;"><strong>Email:</strong> ${escapeHtml(enquiry.email)}</p>
+        <p style="margin:14px 0 0;font-size:12px;color:#475569;">Submitted: ${escapeHtml(enquiry.createdAt)} · ID: ${escapeHtml(enquiry.id)}</p>
+      </div>
+    </div>
+  `.trim();
+
+  const resendApiKey = process.env.RESEND_API_KEY?.trim();
+  if (resendApiKey) {
+    try {
+      const fromAddress = stripHeaderNewlines(
+        process.env.CONTACT_FROM_EMAIL?.trim() || 'TubePilot Studio <onboarding@resend.dev>'
+      );
+      const response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendApiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: fromAddress,
+          to: [targetEmail],
+          reply_to: safeReplyTo,
+          subject,
+          text,
+          html,
+        }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (response.ok) {
+        console.log('[TubePilot Enquiry] Email notification sent via Resend.');
+        return true;
+      }
+      console.warn(`[TubePilot Enquiry] Resend returned HTTP ${response.status}.`);
+    } catch (err) {
+      console.warn(
+        '[TubePilot Enquiry] Resend delivery error:',
+        err instanceof Error ? err.message : 'Unknown error'
+      );
+    }
+  }
+
+  const smtpUser = process.env.SMTP_USER?.trim();
+  const smtpPass = process.env.SMTP_PASS?.trim();
+  if (smtpUser && smtpPass) {
+    try {
+      const smtpHost = process.env.SMTP_HOST?.trim() || 'smtp.gmail.com';
+      const parsedPort = Number(process.env.SMTP_PORT?.trim() || '465');
+      const smtpPort = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 465;
+      const secure = smtpPort === 465;
+
+      const transporter = nodemailer.createTransport({
+        host: smtpHost,
+        port: smtpPort,
+        secure,
+        auth: {
+          user: smtpUser,
+          pass: smtpPass,
+        },
+        connectionTimeout: 8000,
+        greetingTimeout: 8000,
+        socketTimeout: 10000,
+      });
+
+      const fromAddress = stripHeaderNewlines(
+        process.env.CONTACT_FROM_EMAIL?.trim() || `TubePilot Studio <${smtpUser}>`
+      );
+      await transporter.sendMail({
+        from: fromAddress,
+        to: targetEmail,
+        replyTo: safeReplyTo,
+        subject,
+        text,
+        html,
+      });
+      console.log('[TubePilot Enquiry] Email notification sent via SMTP.');
+      return true;
+    } catch (err) {
+      console.warn(
+        '[TubePilot Enquiry] SMTP delivery error:',
+        err instanceof Error ? err.message : 'Unknown error'
+      );
+    }
+  }
+
+  if (!resendApiKey && !(smtpUser && smtpPass)) {
+    console.info(
+      '[TubePilot Enquiry] Email forwarding is not configured yet. Add RESEND_API_KEY or SMTP_USER + SMTP_PASS in Secrets/Env to forward leads to your inbox.'
+    );
+  }
+  return false;
+}
 
 const FALLBACK_SESSION_KEY = crypto.randomBytes(32);
 
@@ -639,48 +859,55 @@ export function createApiApp() {
     res.json({ token, claimedHashToken, mode: 'claimed' });
   });
 
-  app.post('/api/contact', (req: Request, res: Response) => {
-    const { name, number, email } = (req.body ?? {}) as {
-      name?: string;
-      number?: string;
-      email?: string;
-    };
-    if (!name?.trim() || !number?.trim() || !email?.trim()) {
+  app.post('/api/contact', async (req: Request, res: Response) => {
+    const clientIp =
+      (req.headers['x-forwarded-for']?.toString().split(',')[0]?.trim() ||
+        req.socket.remoteAddress ||
+        'unknown');
+    if (!checkContactRateLimit(clientIp)) {
+      res.status(429).json({ error: 'Too many submissions. Please try again in a few minutes.' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const rawName = typeof body.name === 'string' ? body.name.trim() : '';
+    const rawNumber = typeof body.number === 'string' ? body.number.trim() : '';
+    const rawEmail = typeof body.email === 'string' ? body.email.trim() : '';
+
+    if (!rawName || !rawNumber || !rawEmail) {
       res.status(400).json({ error: 'Name, number, and email are required.' });
       return;
     }
-    const cleanEmail = email.trim();
-    if (!cleanEmail.includes('@') || !cleanEmail.includes('.')) {
+    if (rawName.length > 120 || rawNumber.length > 40 || rawEmail.length > 200) {
+      res.status(400).json({ error: 'One or more fields exceed the allowed length.' });
+      return;
+    }
+    if (!SIMPLE_EMAIL_REGEX.test(rawEmail)) {
       res.status(400).json({ error: 'Please provide a valid email address.' });
       return;
     }
 
-    const enquiry = {
+    const enquiry: StoredEnquiry = {
       id: `enq-${Date.now()}`,
-      name: name.trim(),
-      number: number.trim(),
-      email: cleanEmail,
+      name: stripHeaderNewlines(rawName),
+      number: stripHeaderNewlines(rawNumber),
+      email: stripHeaderNewlines(rawEmail),
       createdAt: new Date().toISOString(),
+      emailSent: false,
     };
 
-    try {
-      const enquiriesFile = path.resolve(DATA_DIR, 'enquiries.json');
-      let list: typeof enquiry[] = [];
-      if (fs.existsSync(enquiriesFile)) {
-        const raw = fs.readFileSync(enquiriesFile, 'utf-8');
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) list = parsed;
-      }
-      list.unshift(enquiry);
-      if (!fs.existsSync(DATA_DIR)) {
-        fs.mkdirSync(DATA_DIR, { recursive: true });
-      }
-      fs.writeFileSync(enquiriesFile, JSON.stringify(list, null, 2), 'utf-8');
-    } catch {
-      // Serverless read-only fallback
+    persistEnquiry(enquiry);
+    console.log('[TubePilot Enquiry Captured]', {
+      id: enquiry.id,
+      createdAt: enquiry.createdAt,
+    });
+
+    const emailSent = await sendEnquiryNotificationEmail(enquiry);
+    if (emailSent) {
+      enquiry.emailSent = true;
+      persistEnquiry(enquiry);
     }
 
-    console.log('[TubePilot Enquiry Captured]', enquiry);
     res.json({ ok: true, message: 'Enquiry received successfully.' });
   });
 
@@ -697,21 +924,18 @@ export function createApiApp() {
     next();
   });
 
-  app.get('/api/contact', (req: Request, res: Response) => {
-    try {
-      const enquiriesFile = path.resolve(DATA_DIR, 'enquiries.json');
-      if (fs.existsSync(enquiriesFile)) {
-        const raw = fs.readFileSync(enquiriesFile, 'utf-8');
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          res.json({ enquiries: parsed });
-          return;
-        }
+  app.get('/api/contact', (_req: Request, res: Response) => {
+    const diskList = loadEnquiriesFromDisk();
+    const seen = new Set<string>();
+    const merged: StoredEnquiry[] = [];
+    for (const item of [...memoryEnquiries, ...diskList]) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        merged.push(item);
       }
-    } catch {
-      // Ignore
     }
-    res.json({ enquiries: [] });
+    merged.sort((a, b) => (b.createdAt > a.createdAt ? 1 : -1));
+    res.json({ enquiries: merged });
   });
 
   // Workspace CRUD API (best-effort; browser persists working state & live YouTube handles source of truth)
