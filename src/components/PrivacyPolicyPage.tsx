@@ -147,6 +147,9 @@ export const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
                 </h2>
                 <ul className="list-disc space-y-2 pl-5">
                   <li>
+                    <span className="font-semibold text-slate-900">No Google Passwords Stored:</span> Authentication happens exclusively through official Google OAuth and YouTube Data API v3. TubePilot Studio never sees, collects, or stores your Google account password.
+                  </li>
+                  <li>
                     <span className="font-semibold text-slate-900">In-Memory OAuth Tokens:</span> Your Google/YouTube OAuth access token is kept strictly in your browser&rsquo;s active JavaScript memory and is never persisted in <code className="font-mono text-xs">localStorage</code>, <code className="font-mono text-xs">sessionStorage</code>, or server databases. Signing out or closing the browser tab clears the token immediately.
                   </li>
                   <li>
@@ -158,9 +161,9 @@ export const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
                 </ul>
               </section>
 
-              <section className="rounded-xl border border-slate-200 bg-slate-50 p-5 space-y-2">
-                <div className="flex items-center gap-2 text-slate-900">
-                  <ShieldCheck className="h-4 w-4 text-emerald-700" />
+              <section className="rounded-xl border border-blue-200 bg-blue-50/50 p-5 space-y-2">
+                <div className="flex items-center gap-2 text-blue-950">
+                  <ShieldCheck className="h-4 w-4 text-blue-700" />
                   <h2 className="font-display text-base font-bold">
                     4. Google API Services User Data Policy (Limited Use)
                   </h2>
