@@ -2,8 +2,9 @@ import express, { NextFunction, Request, Response } from 'express';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
 import fs from 'fs';
+import net from 'net';
 import path from 'path';
-import nodemailer from 'nodemailer';
+import tls from 'tls';
 import { FunctionDeclaration, GoogleGenAI, Type } from '@google/genai';
 import type { VideoPost, WorkspaceData, YouTubeChannel } from './src/types';
 
@@ -188,29 +189,19 @@ async function sendEnquiryNotificationEmail(enquiry: StoredEnquiry): Promise<boo
   const smtpPass = process.env.SMTP_PASS?.trim();
   if (smtpUser && smtpPass) {
     try {
-      const smtpHost = process.env.SMTP_HOST?.trim() || 'smtp.gmail.com';
+      const smtpHost = stripHeaderNewlines(process.env.SMTP_HOST?.trim() || 'smtp.gmail.com');
       const parsedPort = Number(process.env.SMTP_PORT?.trim() || '465');
-      const smtpPort = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 465;
-      const secure = smtpPort === 465;
-
-      const transporter = nodemailer.createTransport({
-        host: smtpHost,
-        port: smtpPort,
-        secure,
-        auth: {
-          user: smtpUser,
-          pass: smtpPass,
-        },
-        connectionTimeout: 8000,
-        greetingTimeout: 8000,
-        socketTimeout: 10000,
-      });
-
+      const smtpPort = Number.isFinite(parsedPort) && parsedPort > 0 && parsedPort <= 65535 ? parsedPort : 465;
       const fromAddress = stripHeaderNewlines(
         process.env.CONTACT_FROM_EMAIL?.trim() || `TubePilot Studio <${smtpUser}>`
       );
-      await transporter.sendMail({
-        from: fromAddress,
+      await sendViaNativeSmtp({
+        host: smtpHost,
+        port: smtpPort,
+        user: stripHeaderNewlines(smtpUser),
+        pass: smtpPass,
+        fromHeader: fromAddress,
+        envelopeFrom: stripHeaderNewlines(smtpUser).replace(/[<>]/g, ''),
         to: targetEmail,
         replyTo: safeReplyTo,
         subject,
@@ -233,6 +224,202 @@ async function sendEnquiryNotificationEmail(enquiry: StoredEnquiry): Promise<boo
     );
   }
   return false;
+}
+
+function wrapBase64(input: string): string {
+  const encoded = Buffer.from(input, 'utf-8').toString('base64');
+  return encoded.match(/.{1,76}/g)?.join('\r\n') ?? '';
+}
+
+function encodeRfc2047Subject(subject: string): string {
+  return `=?UTF-8?B?${Buffer.from(stripHeaderNewlines(subject), 'utf-8').toString('base64')}?=`;
+}
+
+async function sendViaNativeSmtp(opts: {
+  host: string;
+  port: number;
+  user: string;
+  pass: string;
+  fromHeader: string;
+  envelopeFrom: string;
+  to: string;
+  replyTo: string;
+  subject: string;
+  text: string;
+  html: string;
+}): Promise<void> {
+  if (!opts.host || /\s/.test(opts.host)) {
+    throw new Error('Invalid SMTP_HOST configuration.');
+  }
+
+  const useImplicitTls = opts.port === 465;
+  const timeoutMs = 10000;
+
+  let socket: net.Socket | tls.TLSSocket = useImplicitTls
+    ? tls.connect({
+        host: opts.host,
+        port: opts.port,
+        servername: opts.host,
+        rejectUnauthorized: true,
+      })
+    : net.createConnection({ host: opts.host, port: opts.port });
+
+  const createReader = (sock: net.Socket | tls.TLSSocket) => {
+    let buffer = '';
+    const lineQueue: string[] = [];
+    let waiter: { resolve: (line: string) => void; reject: (err: Error) => void } | null = null;
+    let closedError: Error | null = null;
+
+    const fail = (err: Error) => {
+      closedError = err;
+      if (waiter) {
+        const current = waiter;
+        waiter = null;
+        current.reject(err);
+      }
+    };
+
+    sock.setTimeout(timeoutMs, () => fail(new Error('SMTP connection timed out.')));
+    sock.on('error', (err) => fail(err));
+    sock.on('close', () => fail(new Error('SMTP connection closed unexpectedly.')));
+    sock.on('data', (chunk: Buffer) => {
+      buffer += chunk.toString('utf-8');
+      let idx = buffer.indexOf('\n');
+      while (idx !== -1) {
+        const line = buffer.slice(0, idx).replace(/\r$/, '');
+        buffer = buffer.slice(idx + 1);
+        if (waiter) {
+          const current = waiter;
+          waiter = null;
+          current.resolve(line);
+        } else {
+          lineQueue.push(line);
+        }
+        idx = buffer.indexOf('\n');
+      }
+    });
+
+    const nextLine = (): Promise<string> => {
+      if (lineQueue.length > 0) return Promise.resolve(lineQueue.shift()!);
+      if (closedError) return Promise.reject(closedError);
+      return new Promise((resolve, reject) => {
+        waiter = { resolve, reject };
+      });
+    };
+
+    const readResponse = async (): Promise<{ code: number; message: string }> => {
+      const lines: string[] = [];
+      let code = 0;
+      while (true) {
+        const line = await nextLine();
+        lines.push(line);
+        const match = /^(\d{3})([ -])/.exec(line);
+        if (match) {
+          code = Number(match[1]);
+          if (match[2] === ' ') break;
+        }
+      }
+      return { code, message: lines.join('\n') };
+    };
+
+    const sendCommand = async (cmd: string, expectedCodes: number[]): Promise<void> => {
+      await new Promise<void>((resolve, reject) => {
+        sock.write(`${cmd}\r\n`, 'utf-8', (err) => (err ? reject(err) : resolve()));
+      });
+      const resp = await readResponse();
+      if (!expectedCodes.includes(resp.code)) {
+        throw new Error(`SMTP error ${resp.code}`);
+      }
+    };
+
+    return { readResponse, sendCommand };
+  };
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const connectEvent = useImplicitTls ? 'secureConnect' : 'connect';
+      socket.once(connectEvent, () => resolve());
+      socket.once('error', (err) => reject(err));
+      socket.setTimeout(timeoutMs, () => reject(new Error('SMTP handshake timed out.')));
+    });
+
+    let io = createReader(socket);
+    const greeting = await io.readResponse();
+    if (greeting.code !== 220) {
+      throw new Error(`SMTP greeting rejected (${greeting.code})`);
+    }
+
+    await io.sendCommand('EHLO tubepilot.local', [250]);
+
+    if (!useImplicitTls) {
+      await io.sendCommand('STARTTLS', [220]);
+      socket.removeAllListeners('data');
+      socket.removeAllListeners('timeout');
+      socket.removeAllListeners('error');
+      socket.removeAllListeners('close');
+
+      const upgraded = tls.connect({
+        socket,
+        servername: opts.host,
+        rejectUnauthorized: true,
+      });
+      await new Promise<void>((resolve, reject) => {
+        upgraded.once('secureConnect', () => resolve());
+        upgraded.once('error', (err) => reject(err));
+        upgraded.setTimeout(timeoutMs, () => reject(new Error('STARTTLS handshake timed out.')));
+      });
+      socket = upgraded;
+      io = createReader(socket);
+      await io.sendCommand('EHLO tubepilot.local', [250]);
+    }
+
+    await io.sendCommand('AUTH LOGIN', [334]);
+    await io.sendCommand(Buffer.from(opts.user, 'utf-8').toString('base64'), [334]);
+    await io.sendCommand(Buffer.from(opts.pass, 'utf-8').toString('base64'), [235]);
+
+    await io.sendCommand(`MAIL FROM:<${opts.envelopeFrom}>`, [250]);
+    await io.sendCommand(`RCPT TO:<${opts.to.replace(/[<>]/g, '')}>`, [250, 251]);
+    await io.sendCommand('DATA', [354]);
+
+    const boundary = `tp_${crypto.randomBytes(12).toString('hex')}`;
+    const messageId = `<${crypto.randomBytes(12).toString('hex')}@tubepilot.local>`;
+    const mimePayload = [
+      `Date: ${new Date().toUTCString()}`,
+      `Message-ID: ${messageId}`,
+      `From: ${stripHeaderNewlines(opts.fromHeader)}`,
+      `To: <${opts.to.replace(/[<>]/g, '')}>`,
+      `Reply-To: <${opts.replyTo.replace(/[<>]/g, '')}>`,
+      `Subject: ${encodeRfc2047Subject(opts.subject)}`,
+      'MIME-Version: 1.0',
+      `Content-Type: multipart/alternative; boundary="${boundary}"`,
+      '',
+      `--${boundary}`,
+      'Content-Type: text/plain; charset="UTF-8"',
+      'Content-Transfer-Encoding: base64',
+      '',
+      wrapBase64(opts.text),
+      '',
+      `--${boundary}`,
+      'Content-Type: text/html; charset="UTF-8"',
+      'Content-Transfer-Encoding: base64',
+      '',
+      wrapBase64(opts.html),
+      '',
+      `--${boundary}--`,
+      '.',
+    ].join('\r\n');
+
+    await io.sendCommand(mimePayload, [250]);
+    try {
+      await io.sendCommand('QUIT', [221, 250]);
+    } catch {
+      // Ignore post-send QUIT close race
+    }
+  } finally {
+    if (!socket.destroyed) {
+      socket.destroy();
+    }
+  }
 }
 
 const FALLBACK_SESSION_KEY = crypto.randomBytes(32);
