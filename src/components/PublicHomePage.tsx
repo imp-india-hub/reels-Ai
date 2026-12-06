@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowRight, CheckCircle2, Film, Mail, Phone, ShieldCheck, Sparkles, User } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Mail, Phone, ShieldCheck, Sparkles, User } from 'lucide-react';
 import {
   PublicFooter,
   PublicHeader,
@@ -157,9 +157,12 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
                       className="h-full w-full object-cover lg:h-full transform hover:scale-105 transition-transform duration-700"
                     />
                   ) : (
-                    <div className="flex h-full min-h-[300px] flex-col items-center justify-center gap-3 bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 p-8 text-center text-white">
-                      <Film className="h-10 w-10 text-red-500" />
-                      <p className="font-display text-lg font-bold">TubePilot Studio</p>
+                    <div className="flex h-full min-h-[300px] flex-col items-center justify-center gap-3 bg-gradient-to-br from-blue-950 via-slate-900 to-orange-950 p-8 text-center text-white">
+                      <img
+                        src="/logo.png"
+                        alt="TubePilot — Plan, Create, Grow"
+                        className="h-12 w-auto rounded-xl bg-white px-3 py-1.5 object-contain shadow-md"
+                      />
                       <p className="max-w-xs text-xs text-slate-300">
                         Direct 9:16 Shorts &amp; 16:9 YouTube publishing workflow
                       </p>

@@ -70,7 +70,12 @@ export const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
         <article className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-10 space-y-8">
           <header className="border-b border-slate-200 pb-6 space-y-2">
             <div className="flex items-center gap-2 text-xs text-slate-500">
-              <span>TubePilot Studio</span>
+              <img
+                src="/favicon-64x64.png"
+                alt="TubePilot"
+                className="h-5 w-5 rounded-sm object-contain"
+              />
+              <span className="font-medium text-slate-700">TubePilot Studio</span>
               <span aria-hidden="true">·</span>
               <span>Last updated November 29, 2026</span>
             </div>

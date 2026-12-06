@@ -559,10 +559,22 @@ export default function App() {
   const sidebarContent = (
     <div className="flex h-full flex-col justify-between bg-white">
       <div className="space-y-5 p-4">
-        <div className="flex items-center justify-between px-2 pt-1">
-          <span className="font-display text-lg font-extrabold tracking-tight text-slate-900 whitespace-nowrap">
-            TubePilot
-          </span>
+        <div className="flex items-center justify-between px-1 pt-0.5">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('overview');
+              setMobileMenuOpen(false);
+            }}
+            aria-label="TubePilot Studio Overview"
+            className="inline-flex items-center rounded-md focus-visible:outline-2 focus-visible:outline-blue-600"
+          >
+            <img
+              src="/logo.png"
+              alt="TubePilot — Plan, Create, Grow"
+              className="h-9 w-auto object-contain"
+            />
+          </button>
           <button
             type="button"
             onClick={() => setMobileMenuOpen(false)}
@@ -773,9 +785,13 @@ export default function App() {
   if (authChecking) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
-        <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-xs">
-          <p className="font-display text-base font-extrabold text-slate-900">TubePilot</p>
-          <p className="mt-1 text-xs text-slate-500">Checking workspace security...</p>
+        <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-xs space-y-2">
+          <img
+            src="/logo.png"
+            alt="TubePilot — Plan, Create, Grow"
+            className="mx-auto h-10 w-auto object-contain"
+          />
+          <p className="text-xs text-slate-500">Checking workspace security...</p>
         </div>
       </div>
     );
@@ -848,6 +864,12 @@ export default function App() {
             >
               <Menu className="h-4 w-4" />
             </button>
+
+            <img
+              src="/favicon-64x64.png"
+              alt="TubePilot"
+              className="h-7 w-7 rounded-md object-contain lg:hidden shrink-0"
+            />
 
             <nav
               aria-label="Breadcrumb"
@@ -932,6 +954,8 @@ export default function App() {
               <div className="h-44 animate-pulse rounded-xl border border-slate-200 bg-white" />
               <div className="h-72 animate-pulse rounded-xl border border-slate-200 bg-white" />
             </div>
+          ) : activeTab === 'enquiries' ? (
+            <EnquiriesView />
           ) : !activeChannel ? (
             <div className="rounded-xl border border-slate-200 bg-white p-12 text-center space-y-4">
               <p className="text-sm font-semibold text-slate-900">
@@ -1034,8 +1058,6 @@ export default function App() {
                   }}
                 />
               )}
-
-              {activeTab === 'enquiries' && <EnquiriesView />}
 
               {activeTab === 'settings' && (
                 <ChannelSettings

@@ -25,14 +25,19 @@ export const PublicHeader: React.FC<PublicHeaderProps> = ({
 
   return (
     <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
-      <div className="mx-auto flex max-w-[1200px] items-center justify-between gap-4 px-4 py-3.5 sm:gap-8 sm:px-6 sm:py-4">
-        {/* Zone 1: Single text element Brand wordmark */}
+      <div className="mx-auto flex max-w-[1200px] items-center justify-between gap-4 px-4 py-2 sm:gap-8 sm:px-6 sm:py-2.5">
+        {/* Zone 1: Compact Brand Logo */}
         <button
           type="button"
           onClick={() => handleMobileNav('home')}
-          className="font-display text-base font-extrabold tracking-tight text-slate-900 sm:text-lg whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-slate-900"
+          aria-label="TubePilot Studio Home"
+          className="inline-flex items-center rounded-lg py-0.5 shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-600"
         >
-          TubePilot Studio
+          <img
+            src="/logo.png"
+            alt="TubePilot — Plan, Create, Grow"
+            className="h-9 w-auto object-contain sm:h-11"
+          />
         </button>
 
         {/* Zone 2: 4 concise single-line nav links (desktop) */}
@@ -160,12 +165,20 @@ export const PublicFooter: React.FC<PublicFooterProps> = ({
       <div className="mx-auto max-w-[1200px] px-4 py-12 sm:px-6 lg:py-16">
         <div className="grid grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-12 lg:items-center">
           <div className="space-y-3 lg:col-span-6">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <span className="flex h-3 w-3 rounded-full bg-orange-500 animate-pulse" />
-              <span className="font-display text-base font-extrabold tracking-tight text-white">
-                TubePilot Studio
-              </span>
-              <span className="text-xs text-slate-400 font-medium">
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => onNavigate('home')}
+                aria-label="TubePilot Studio Home"
+                className="inline-flex items-center rounded-xl bg-white px-2.5 py-1 shadow-sm transition-transform hover:scale-[1.02]"
+              >
+                <img
+                  src="/logo.png"
+                  alt="TubePilot — Plan, Create, Grow"
+                  className="h-8 w-auto object-contain sm:h-9"
+                />
+              </button>
+              <span className="text-xs text-slate-300 font-medium">
                 · A Brand from the DMN Group, India
               </span>
             </div>

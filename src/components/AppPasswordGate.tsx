@@ -78,22 +78,22 @@ export const AppPasswordGate: React.FC<AppPasswordGateProps> = ({
   return (
     <div className="flex min-h-screen items-start justify-center bg-slate-50 px-4 pt-10 pb-20 sm:items-center sm:py-12">
       <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-7 shadow-xs">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-900 text-white">
-            {isSetup ? <KeyRound className="h-5 w-5 text-red-400" /> : <Lock className="h-5 w-5 text-red-400" />}
-          </div>
-          <div>
-            <p className="font-display text-lg font-extrabold tracking-tight text-slate-900">
-              TubePilot
-            </p>
-            <p className="text-xs text-slate-500">
+        <div className="flex items-center justify-between gap-3">
+          <img
+            src="/logo.png"
+            alt="TubePilot — Plan, Create, Grow"
+            className="h-10 w-auto object-contain"
+          />
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 shrink-0">
+            {isSetup ? <KeyRound className="h-3 w-3 text-orange-500" /> : <Lock className="h-3 w-3 text-orange-500" />}
+            <span>
               {statusError
-                ? 'Backend Connection Issue'
+                ? 'Connection Issue'
                 : isSetup
-                  ? 'First-Run Security Setup'
-                  : 'Workspace Protected'}
-            </p>
-          </div>
+                  ? 'First-Run Setup'
+                  : 'Protected'}
+            </span>
+          </span>
         </div>
 
         {statusError ? (
@@ -289,13 +289,20 @@ export const ChangeAppPasswordModal: React.FC<ChangeAppPasswordModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-start justify-center bg-slate-900/45 px-4 pt-12 sm:items-center sm:pt-0">
       <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
         <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2 className="text-sm font-bold text-slate-900">Change App Password</h2>
-            <p className="mt-0.5 text-xs text-slate-500">
-              {mode === 'env'
-                ? 'Controlled by your APP_PASSWORD environment variable.'
-                : 'Update the studio access password stored on the server.'}
-            </p>
+          <div className="flex items-center gap-2.5">
+            <img
+              src="/favicon-64x64.png"
+              alt="TubePilot"
+              className="h-8 w-8 rounded-lg border border-slate-100 object-contain shrink-0"
+            />
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">Change App Password</h2>
+              <p className="mt-0.5 text-xs text-slate-500">
+                {mode === 'env'
+                  ? 'Controlled by your APP_PASSWORD environment variable.'
+                  : 'Update the studio access password stored on the server.'}
+              </p>
+            </div>
           </div>
           <button
             type="button"
