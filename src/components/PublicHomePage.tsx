@@ -399,24 +399,6 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
                     <span>{isUnlocked ? 'Open Studio' : 'Login to Studio'}</span>
                   </button>
                 </div>
-
-                {/* Unboxed trust metadata row (zero pills) */}
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1 text-xs font-medium text-blue-900/75">
-                  <span className="inline-flex items-center gap-1.5">
-                    <ShieldCheck className="h-3.5 w-3.5 text-blue-600" />
-                    Official YouTube API v3
-                  </span>
-                  <span aria-hidden="true" className="text-amber-500">·</span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <UploadCloud className="h-3.5 w-3.5 text-orange-500" />
-                    16:9 &amp; 9:16 Shorts ready
-                  </span>
-                  <span aria-hidden="true" className="text-amber-500">·</span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <Lock className="h-3.5 w-3.5 text-blue-600" />
-                    No Google passwords stored
-                  </span>
-                </div>
               </div>
 
               {/* Right Focal Visual */}
