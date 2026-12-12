@@ -1,3 +1,5 @@
+import { auth } from './firebase';
+
 let appSessionToken: string | null = null;
 let claimedHashToken: string | null = null;
 let unauthorizedHandler: (() => void) | null = null;
@@ -22,20 +24,68 @@ export function setAppUnauthorizedHandler(handler: (() => void) | null): void {
   unauthorizedHandler = handler;
 }
 
+function isPublicContactPost(urlStr: string, method?: string): boolean {
+  return urlStr === '/api/contact' && (method || 'GET').toUpperCase() === 'POST';
+}
+
+async function buildApiHeaders(
+  urlStr: string,
+  init: RequestInit | undefined,
+  forceTokenRefresh: boolean
+): Promise<Headers> {
+  const headers = new Headers(init?.headers || {});
+  if (urlStr.startsWith('/api/')) {
+    if (appSessionToken) {
+      headers.set('X-App-Session', appSessionToken);
+    }
+    if (claimedHashToken) {
+      headers.set('X-Claimed-Hash', claimedHashToken);
+    }
+    if (!isPublicContactPost(urlStr, init?.method) && !headers.has('Authorization')) {
+      const currentUser = auth.currentUser;
+      if (currentUser) {
+        try {
+          const idToken = await currentUser.getIdToken(forceTokenRefresh);
+          if (idToken) {
+            headers.set('Authorization', `Bearer ${idToken}`);
+          }
+        } catch {
+          // Proceed without bearer header; backend will return 401 cleanly
+        }
+      }
+    }
+  }
+  return headers;
+}
+
 export async function safeFetchJson<T = unknown>(
   input: RequestInfo | URL,
   init?: RequestInit
 ): Promise<T> {
-  const headers = new Headers(init?.headers || {});
   const urlStr = typeof input === 'string' ? input : input.toString();
-  if (appSessionToken && urlStr.startsWith('/api/')) {
-    headers.set('X-App-Session', appSessionToken);
-  }
-  if (claimedHashToken && urlStr.startsWith('/api/')) {
-    headers.set('X-Claimed-Hash', claimedHashToken);
+  const isProtectedApi =
+    urlStr.startsWith('/api/') && !isPublicContactPost(urlStr, init?.method);
+
+  let headers = await buildApiHeaders(urlStr, init, false);
+  let res = await fetch(input, { ...init, headers });
+
+  // Retry once with a force-refreshed Firebase ID token if a creator token just expired
+  if (
+    res.status === 401 &&
+    isProtectedApi &&
+    auth.currentUser &&
+    !urlStr.startsWith('/api/app-auth/login')
+  ) {
+    const cloneText = await res.clone().text().catch(() => '');
+    const lowerClone = cloneText.toLowerCase();
+    const isAdminPassError =
+      lowerClone.includes('admin password') || lowerClone.includes('app password');
+    if (!isAdminPassError) {
+      headers = await buildApiHeaders(urlStr, init, true);
+      res = await fetch(input, { ...init, headers });
+    }
   }
 
-  const res = await fetch(input, { ...init, headers });
   const rawText = await res.text();
 
   let parsed: unknown = null;
@@ -60,10 +110,11 @@ export async function safeFetchJson<T = unknown>(
       errObj?.error ||
       errObj?.message ||
       `Request failed with status ${res.status}.`;
+    const lowerErr = errMsg.toLowerCase();
     if (
       res.status === 401 &&
       !urlStr.startsWith('/api/app-auth/') &&
-      errMsg.toLowerCase().includes('app password')
+      (lowerErr.includes('admin password') || lowerErr.includes('app password'))
     ) {
       appSessionToken = null;
       unauthorizedHandler?.();

@@ -221,7 +221,7 @@ const PLANS = [
 const FAQS = [
   {
     q: 'Is my YouTube channel safe when I sign in with Google?',
-    a: 'Yes. TubePilot uses official Google OAuth with only two scoped YouTube permissions (youtube and youtube.upload). Your access token stays strictly in browser memory during your active session and is never stored on third-party servers.',
+    a: 'Yes. TubeWave uses official Google OAuth with only two scoped YouTube permissions (youtube and youtube.upload). Your access token stays strictly in browser memory during your active session and is never stored on third-party servers.',
   },
   {
     q: 'Can I upload both YouTube Shorts (9:16) and long-form (16:9) videos?',
@@ -232,7 +232,7 @@ const FAQS = [
     a: 'Yes. Anyone granted Manager or Editor role on your YouTube channel signs in using their own Google account. You never share your master password or backup codes.',
   },
   {
-    q: 'How do I get pricing and activate TubePilot Studio for my channel?',
+    q: 'How do I get pricing and activate TubeWave Studio for my channel?',
     a: 'Leave your Name, Phone Number, and Email in the enquiry form below. Our team will walk you through a quick demo on your channel workflow and share tailored creator or agency pricing.',
   },
 ];
@@ -416,8 +416,8 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
                     ) : (
                       <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-gradient-to-br from-blue-800 via-blue-700 to-orange-500 p-8 text-center text-white">
                         <img
-                          src="/logo.png"
-                          alt="TubePilot — Plan, Create, Grow"
+                          src="/tubewave-logo.jpg"
+                          alt="TubeWave — Plan, Create, Grow"
                           className="h-12 w-auto rounded-xl bg-white px-3 py-1.5 object-contain shadow-md"
                         />
                         <p className="max-w-xs text-xs text-blue-100">
@@ -554,7 +554,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
                   Interactive 1-Click Upload Preview
                 </p>
                 <p className="text-[11px] text-slate-600">
-                  Switch formats and test how TubePilot bundles your release (sample preview)
+                  Switch formats and test how TubeWave bundles your release (sample preview)
                 </p>
               </div>
               <div
@@ -724,7 +724,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
           <div className="mx-auto max-w-[1200px] px-4 py-14 sm:px-6 lg:py-22">
             <div className="max-w-3xl space-y-3">
               <p className="text-xs font-semibold tracking-wide text-orange-600 uppercase">
-                Everything Inside TubePilot Studio
+                Everything Inside TubeWave Studio
               </p>
               <h2
                 className="font-display text-2xl font-extrabold tracking-tight text-blue-950 sm:text-4xl"
@@ -849,7 +849,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
               className="font-display text-2xl font-extrabold tracking-tight text-blue-950 sm:text-3xl"
               style={{ textWrap: 'balance' }}
             >
-              The old manual upload grind vs. TubePilot Studio
+              The old manual upload grind vs. TubeWave Studio
             </h2>
           </div>
 
@@ -878,7 +878,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
                   </div>
                   <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-3.5">
                     <p className="text-[11px] font-bold tracking-wide text-blue-700 uppercase">
-                      With TubePilot
+                      With TubeWave
                     </p>
                     <p className="mt-1 text-xs leading-relaxed text-blue-950">
                       {item.after}
@@ -1100,7 +1100,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
                   Publish your next YouTube video in under 60 seconds.
                 </h2>
                 <p className="text-sm leading-relaxed text-blue-50 sm:text-base">
-                  Schedule a free live setup call for your channel, or jump straight into TubePilot Studio if you already have your studio password.
+                  Schedule a free live setup call for your channel, or sign in with Google directly into TubeWave Studio.
                 </p>
               </div>
               <div className="flex shrink-0 flex-col gap-3 sm:flex-row">
@@ -1137,7 +1137,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
                   Exact permissions requested when you sign in with Google
                 </h2>
                 <p className="text-sm leading-relaxed text-slate-600">
-                  TubePilot Studio only requests the two YouTube scopes required to load your authorized channels, upload videos you select, update video metadata, and attach thumbnails. Zero background scraping, zero ad tracking, and zero server-side token storage.
+                  TubeWave Studio only requests the two YouTube scopes required to load your authorized channels, upload videos you select, update video metadata, and attach thumbnails. Zero background scraping, zero ad tracking, and zero server-side token storage.
                 </p>
 
                 <ul className="space-y-3 pt-1 text-sm text-blue-950">
@@ -1167,7 +1167,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
                   Already have studio access?
                 </h3>
                 <p className="text-xs leading-relaxed text-slate-600">
-                  Enter your studio password to open the YouTube workspace and authorize your Google account, or review our full privacy disclosures first.
+                  Sign in with your Google account to open the TubeWave YouTube workspace, or review our full privacy disclosures first.
                 </p>
                 <div className="flex flex-col gap-2.5 sm:flex-row">
                   <button
@@ -1216,7 +1216,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
                   className="font-display text-2xl font-extrabold tracking-tight sm:text-4xl"
                   style={{ textWrap: 'balance' }}
                 >
-                  Get TubePilot Studio for your YouTube channel
+                  Get TubeWave Studio for your YouTube channel
                 </h2>
                 <p className="text-sm leading-relaxed text-blue-50 sm:text-base">
                   Share your contact details and our team will reach out with a tailored demo, pricing, and instant studio onboarding.

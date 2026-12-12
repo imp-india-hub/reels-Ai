@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Bot,
@@ -15,6 +15,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Users,
   X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
@@ -42,12 +43,25 @@ import {
 import { PublicHomePage } from './components/PublicHomePage';
 import { PrivacyPolicyPage } from './components/PrivacyPolicyPage';
 import { EnquiriesView } from './components/EnquiriesView';
+import { AdminUsersView } from './components/AdminUsersView';
+import { AccountAccessGate } from './components/AccountAccessGate';
 import type { PublicPageRoute } from './components/PublicHeaderFooter';
 import {
   safeFetchJson,
   setAppSessionToken,
   setAppUnauthorizedHandler,
 } from './lib/api';
+import { formatFriendlyFirestoreError } from './lib/firebase';
+import {
+  ensureUserAccount,
+  formatChannelLimitLabel,
+  isAccountExpired,
+  isSuperAdminEmail,
+  PLAN_DEFINITIONS,
+  subscribeUserAccount,
+  syncConnectedChannelsCount,
+  type UserAccount,
+} from './lib/userManagement';
 
 const WORKSPACE_STORAGE_KEY = 'tubepilot_workspace_v1';
 
@@ -73,7 +87,14 @@ function writeLocalWorkspace(data: WorkspaceData): void {
   }
 }
 
-type NavTab = 'overview' | 'composer' | 'thumbnails' | 'agent' | 'settings' | 'enquiries';
+type NavTab =
+  | 'overview'
+  | 'composer'
+  | 'thumbnails'
+  | 'agent'
+  | 'settings'
+  | 'enquiries'
+  | 'users';
 type AppView = 'home' | 'privacy' | 'terms' | 'studio';
 
 function resolveViewFromPath(pathname: string): AppView {
@@ -100,6 +121,7 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // YouTube OAuth state (in-memory token only)
+  const [firebaseAuthReady, setFirebaseAuthReady] = useState(false);
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
@@ -107,12 +129,45 @@ export default function App() {
   const [channelSearchOpen, setChannelSearchOpen] = useState(false);
   const [sidebarSearchQuery, setSidebarSearchQuery] = useState('');
 
-  // App password gate state (session token stored in memory only)
-  const [authChecking, setAuthChecking] = useState(true);
+  // Admin-only password lock state (session token stored in memory only)
+  const [authChecking, setAuthChecking] = useState(false);
   const [appUnlocked, setAppUnlocked] = useState(false);
   const [appAuthMode, setAppAuthMode] = useState<AppAuthMode>('setup_required');
   const [authStatusError, setAuthStatusError] = useState<string | null>(null);
   const [changePassOpen, setChangePassOpen] = useState(false);
+
+  // Firestore user account & RBAC state
+  const [userAccount, setUserAccount] = useState<UserAccount | null>(null);
+  const [accountRefreshing, setAccountRefreshing] = useState(false);
+  const channelsCountRef = useRef(0);
+  const channelsRef = useRef<YouTubeChannel[]>([]);
+  const userAccountRef = useRef<UserAccount | null>(null);
+
+  useEffect(() => {
+    channelsCountRef.current = workspace.channels.length;
+    channelsRef.current = workspace.channels;
+  }, [workspace.channels]);
+
+  useEffect(() => {
+    userAccountRef.current = userAccount;
+  }, [userAccount]);
+
+  const isAdminUser = useMemo(
+    () =>
+      Boolean(
+        authUser?.emailVerified &&
+          (userAccount?.role === 'admin' || isSuperAdminEmail(authUser.email))
+      ),
+    [authUser, userAccount]
+  );
+
+  const accountBlockReason = useMemo<'pending' | 'suspended' | 'expired' | null>(() => {
+    if (!authUser || isAdminUser || !userAccount) return null;
+    if (userAccount.status === 'pending') return 'pending';
+    if (userAccount.status === 'suspended') return 'suspended';
+    if (isAccountExpired(userAccount)) return 'expired';
+    return null;
+  }, [authUser, isAdminUser, userAccount]);
 
   const updateWorkspace = useCallback(
     (updater: WorkspaceData | ((prev: WorkspaceData) => WorkspaceData)) => {
@@ -169,9 +224,16 @@ export default function App() {
   );
 
   const syncLiveYouTubeChannels = useCallback(
-    async (token: string) => {
+    async (token: string, accountOverride?: UserAccount | null) => {
       setSyncingLive(true);
       try {
+        const acct = accountOverride ?? userAccountRef.current;
+        const isAcctAdmin =
+          acct?.role === 'admin' || isSuperAdminEmail(acct?.email);
+        if (acct && !isAcctAdmin && (acct.status !== 'active' || isAccountExpired(acct))) {
+          return;
+        }
+        const limitCap = !acct || isAcctAdmin || acct.channelLimit === -1 ? 3 : acct.channelLimit;
         const data = await safeFetchJson<{
           channels?: YouTubeSearchChannelResult[];
         }>('/api/youtube/my-channels', {
@@ -180,7 +242,22 @@ export default function App() {
         const ownChannels = Array.isArray(data.channels) ? data.channels : [];
         if (ownChannels.length > 0) {
           let firstImportedId: string | null = null;
-          for (const ch of ownChannels.slice(0, 3)) {
+          let importedNewCount = 0;
+          const existingCount = channelsCountRef.current;
+          const maxToImport = Math.min(3, Math.max(1, limitCap));
+          for (const ch of ownChannels.slice(0, maxToImport)) {
+            const alreadyConnected = channelsRef.current.some(
+              (c) => c.youtubeChannelId && c.youtubeChannelId === ch.youtubeChannelId
+            );
+            if (
+              !isAcctAdmin &&
+              acct &&
+              acct.channelLimit !== -1 &&
+              !alreadyConnected &&
+              existingCount + importedNewCount >= acct.channelLimit
+            ) {
+              break;
+            }
             const imported = await safeFetchJson<{
               channel: YouTubeChannel;
               importedPosts?: VideoPost[];
@@ -196,6 +273,7 @@ export default function App() {
               imported.channel,
               Array.isArray(imported.importedPosts) ? imported.importedPosts : []
             );
+            if (!alreadyConnected) importedNewCount += 1;
             if (!firstImportedId) firstImportedId = imported.channel.id;
           }
           if (firstImportedId) {
@@ -216,14 +294,84 @@ export default function App() {
       (user, token) => {
         setAuthUser(user);
         setAccessToken(token);
+        setFirebaseAuthReady(true);
       },
       (user) => {
         setAuthUser(user);
         setAccessToken(null);
+        setFirebaseAuthReady(true);
       }
     );
     return () => unsub();
   }, []);
+
+  // Sync & subscribe to the signed-in user's Firestore account document
+  const authUid = authUser?.uid ?? null;
+  const authEmailVerified = authUser?.emailVerified ?? false;
+  useEffect(() => {
+    if (!authUid || !authUser || !authEmailVerified) {
+      setUserAccount(null);
+      return;
+    }
+    let active = true;
+    let unsubscribe: (() => void) | null = null;
+
+    void ensureUserAccount(authUser, channelsCountRef.current)
+      .then((acct) => {
+        if (!active) return;
+        setUserAccount(acct);
+        unsubscribe = subscribeUserAccount(
+          authUid,
+          (liveAcct) => {
+            if (!active) return;
+            if (liveAcct) setUserAccount(liveAcct);
+          },
+          (err) => {
+            if (!active) return;
+            setErrorMsg(formatFriendlyFirestoreError(err));
+          }
+        );
+      })
+      .catch((err) => {
+        if (!active) return;
+        setErrorMsg(formatFriendlyFirestoreError(err));
+      });
+
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
+  }, [authUid, authEmailVerified, authUser]);
+
+  // Keep Firestore connectedChannelsCount synced without no-op writes
+  useEffect(() => {
+    if (!authUid || !userAccount) return;
+    if (userAccount.connectedChannelsCount === workspace.channels.length) return;
+    const timer = window.setTimeout(() => {
+      void syncConnectedChannelsCount(authUid, workspace.channels.length).catch(() => {});
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [authUid, userAccount, workspace.channels.length]);
+
+  // Redirect non-admin users away from admin-only tabs
+  useEffect(() => {
+    if (!isAdminUser && (activeTab === 'users' || activeTab === 'enquiries')) {
+      setActiveTab('overview');
+    }
+  }, [isAdminUser, activeTab]);
+
+  const handleRefreshAccount = useCallback(async () => {
+    if (!authUser) return;
+    setAccountRefreshing(true);
+    try {
+      const updated = await ensureUserAccount(authUser, channelsCountRef.current);
+      setUserAccount(updated);
+    } catch (err) {
+      setErrorMsg(formatFriendlyFirestoreError(err));
+    } finally {
+      setAccountRefreshing(false);
+    }
+  }, [authUser]);
 
   const handleSignIn = useCallback(async () => {
     setSigningIn(true);
@@ -232,7 +380,20 @@ export default function App() {
       const result = await googleSignIn();
       setAuthUser(result.user);
       setAccessToken(result.accessToken);
-      void syncLiveYouTubeChannels(result.accessToken);
+      let loadedAcct: UserAccount | null = null;
+      if (result.user.emailVerified) {
+        try {
+          loadedAcct = await ensureUserAccount(result.user, channelsCountRef.current);
+          setUserAccount(loadedAcct);
+        } catch (acctErr) {
+          setErrorMsg(formatFriendlyFirestoreError(acctErr));
+        }
+      }
+      const isAcctAdmin =
+        loadedAcct?.role === 'admin' || isSuperAdminEmail(result.user.email);
+      if (!loadedAcct || isAcctAdmin || (loadedAcct.status === 'active' && !isAccountExpired(loadedAcct))) {
+        void syncLiveYouTubeChannels(result.accessToken, loadedAcct);
+      }
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : 'Google sign-in failed or was cancelled.'
@@ -245,8 +406,13 @@ export default function App() {
 
   const handleSignOut = async () => {
     await logout();
+    setAppSessionToken(null);
+    setAppUnlocked(false);
+    setChangePassOpen(false);
     setAuthUser(null);
     setAccessToken(null);
+    setUserAccount(null);
+    setActiveTab('overview');
     try {
       window.localStorage.removeItem(WORKSPACE_STORAGE_KEY);
     } catch {
@@ -294,6 +460,12 @@ export default function App() {
   }, [accessToken, updateWorkspace]);
 
   const checkAuthStatus = useCallback(async () => {
+    if (!isAdminUser) {
+      setAppUnlocked(false);
+      setAuthStatusError(null);
+      setAuthChecking(false);
+      return;
+    }
     setAuthChecking(true);
     setAuthStatusError(null);
     try {
@@ -305,28 +477,43 @@ export default function App() {
       setAppUnlocked(Boolean(status.unlocked));
     } catch (err) {
       setAuthStatusError(
-        err instanceof Error ? err.message : 'Unable to verify studio lock status.'
+        err instanceof Error ? err.message : 'Unable to verify admin lock status.'
       );
     } finally {
       setAuthChecking(false);
     }
-  }, []);
+  }, [isAdminUser]);
 
   useEffect(() => {
     setAppUnauthorizedHandler(() => {
       setAppUnlocked(false);
     });
-    void checkAuthStatus();
+    if (isAdminUser) {
+      void checkAuthStatus();
+    } else {
+      setAppSessionToken(null);
+      setAppUnlocked(false);
+      setAuthStatusError(null);
+      setAuthChecking(false);
+    }
     return () => {
       setAppUnauthorizedHandler(null);
     };
-  }, [checkAuthStatus]);
+  }, [isAdminUser, checkAuthStatus]);
 
   useEffect(() => {
-    if (appUnlocked) {
-      loadWorkspace();
+    if (authUser) {
+      void loadWorkspace();
+    } else {
+      setLoading(false);
     }
-  }, [appUnlocked, accessToken, loadWorkspace]);
+  }, [authUser, accessToken, loadWorkspace]);
+
+  useEffect(() => {
+    if (appView === 'studio' && authUser && window.location.pathname === '/login') {
+      window.history.replaceState({}, '', '/studio');
+    }
+  }, [appView, authUser]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -356,28 +543,25 @@ export default function App() {
   );
 
   const openStudioOrLogin = useCallback(() => {
-    const targetPath = appUnlocked ? '/studio' : '/login';
+    const targetPath = authUser ? '/studio' : '/login';
     if (window.location.pathname !== targetPath) {
       window.history.pushState({}, '', targetPath);
     }
     setAppView('studio');
     window.scrollTo({ top: 0 });
-  }, [appUnlocked]);
+  }, [authUser]);
 
   const handleAppUnlocked = useCallback((token: string, nextMode: AppAuthMode) => {
     setAppSessionToken(token);
     setAppAuthMode(nextMode);
     setAppUnlocked(true);
-    setAppView('studio');
-    if (window.location.pathname !== '/studio') {
-      window.history.replaceState({}, '', '/studio');
-    }
   }, []);
 
   const handleLockApp = useCallback(() => {
-    setAppSessionToken(null);
     setAppUnlocked(false);
+    setChangePassOpen(false);
     setMobileMenuOpen(false);
+    setActiveTab((prev) => (prev === 'users' || prev === 'enquiries' ? 'overview' : prev));
   }, []);
 
   const activeChannel = useMemo(
@@ -541,16 +725,34 @@ export default function App() {
     safeFetchJson(`/api/channels/${channelId}`, { method: 'DELETE' }).catch(() => {});
   };
 
+  const showAdminTabs = isAdminUser;
+
   const navItems: {
     id: NavTab;
     label: string;
     icon: React.ComponentType<{ className?: string }>;
+    adminOnly?: boolean;
   }[] = [
     { id: 'overview', label: 'Overview & Queue', icon: LayoutDashboard },
     { id: 'composer', label: 'Post Composer & SEO', icon: FileEdit },
     { id: 'thumbnails', label: 'Thumbnail Studio', icon: ImageIcon },
     { id: 'agent', label: 'Page Agent', icon: Bot },
-    { id: 'enquiries', label: 'Enquiries & Leads', icon: Inbox },
+    ...(showAdminTabs
+      ? [
+          {
+            id: 'users' as NavTab,
+            label: 'User Management',
+            icon: Users,
+            adminOnly: true,
+          },
+          {
+            id: 'enquiries' as NavTab,
+            label: 'Enquiries & Leads',
+            icon: Inbox,
+            adminOnly: true,
+          },
+        ]
+      : []),
     { id: 'settings', label: 'Channel Settings', icon: Settings },
   ];
 
@@ -566,12 +768,12 @@ export default function App() {
               setActiveTab('overview');
               setMobileMenuOpen(false);
             }}
-            aria-label="TubePilot Studio Overview"
+            aria-label="TubeWave Studio Overview"
             className="inline-flex items-center rounded-md focus-visible:outline-2 focus-visible:outline-blue-600"
           >
             <img
-              src="/logo.png"
-              alt="TubePilot — Plan, Create, Grow"
+              src="/tubewave-logo.jpg"
+              alt="TubeWave — Plan, Create, Grow"
               className="h-9 w-auto object-contain"
             />
           </button>
@@ -661,16 +863,24 @@ export default function App() {
                 }}
                 className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
                   isActive
-                    ? 'bg-slate-900 text-white'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-blue-50 hover:text-blue-950'
                 }`}
               >
                 <Icon
                   className={`h-4 w-4 shrink-0 ${
-                    isActive ? 'text-red-400' : 'text-slate-400'
+                    isActive ? 'text-yellow-300' : 'text-slate-400'
                   }`}
                 />
-                <span>{item.label}</span>
+                <span className="flex-1 text-left">{item.label}</span>
+                {item.adminOnly && !appUnlocked && (
+                  <Lock
+                    className={`h-3 w-3 shrink-0 ${
+                      isActive ? 'text-yellow-200' : 'text-orange-500'
+                    }`}
+                    aria-label="Admin password required"
+                  />
+                )}
               </button>
             );
           })}
@@ -679,25 +889,51 @@ export default function App() {
 
       {/* Bottom Authorization & App Security */}
       <div className="border-t border-slate-200 p-4 space-y-3">
-        {accessToken && authUser ? (
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />
-              <div className="min-w-0">
-                <p className="truncate text-xs font-semibold text-slate-900">
-                  {authUser.displayName || 'YouTube Authorized'}
-                </p>
-                <p className="truncate text-[11px] text-slate-500">{authUser.email}</p>
+        {authUser ? (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <ShieldCheck className="h-4 w-4 shrink-0 text-blue-600" />
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold text-slate-900">
+                    {authUser.displayName || 'Google Authorized'}
+                  </p>
+                  <p className="truncate text-[11px] text-slate-500">{authUser.email}</p>
+                </div>
               </div>
+              <button
+                type="button"
+                onClick={handleSignOut}
+                title="Sign out"
+                className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={handleSignOut}
-              title="Sign out"
-              className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-            </button>
+            {userAccount && (
+              <div className="flex items-center justify-between rounded-lg border border-blue-100 bg-blue-50/60 px-2.5 py-1.5 text-[11px]">
+                <span className="font-bold text-blue-900">
+                  {isAdminUser
+                    ? 'Admin'
+                    : PLAN_DEFINITIONS[userAccount.plan].shortLabel}
+                </span>
+                <span className="font-mono tabular-nums text-blue-700">
+                  {workspace.channels.length} /{' '}
+                  {isAdminUser || userAccount.channelLimit === -1
+                    ? '∞'
+                    : userAccount.channelLimit}{' '}
+                  ch
+                </span>
+              </div>
+            )}
+            {!accessToken && (
+              <GoogleSignInButton
+                onClick={handleSignIn}
+                disabled={signingIn}
+                label={signingIn ? 'Re-authorizing...' : 'Reconnect YouTube'}
+                className="w-full"
+              />
+            )}
           </div>
         ) : (
           <div className="space-y-2">
@@ -713,27 +949,29 @@ export default function App() {
           </div>
         )}
 
-        <div className="flex items-center gap-2 border-t border-slate-100 pt-2.5">
-          <button
-            type="button"
-            onClick={() => {
-              setChangePassOpen(true);
-              setMobileMenuOpen(false);
-            }}
-            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
-          >
-            <KeyRound className="h-3 w-3 text-slate-500" />
-            <span>Password</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleLockApp}
-            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
-          >
-            <Lock className="h-3 w-3 text-slate-500" />
-            <span>Lock</span>
-          </button>
-        </div>
+        {isAdminUser && appUnlocked && (
+          <div className="flex items-center gap-2 border-t border-slate-100 pt-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                setChangePassOpen(true);
+                setMobileMenuOpen(false);
+              }}
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-blue-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-blue-800 hover:bg-blue-50"
+            >
+              <KeyRound className="h-3 w-3 text-orange-500" />
+              <span>Admin PIN</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleLockApp}
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1.5 text-[11px] font-semibold text-orange-800 hover:bg-orange-100"
+            >
+              <Lock className="h-3 w-3 text-orange-600" />
+              <span>Lock Admin</span>
+            </button>
+          </div>
+        )}
 
         <div className="flex items-center justify-between pt-1 text-[11px] text-slate-500">
           <button
@@ -764,7 +1002,7 @@ export default function App() {
   if (appView === 'home') {
     return (
       <PublicHomePage
-        isUnlocked={appUnlocked}
+        isUnlocked={Boolean(authUser)}
         onNavigate={navigatePublic}
         onLoginClick={openStudioOrLogin}
       />
@@ -775,38 +1013,86 @@ export default function App() {
     return (
       <PrivacyPolicyPage
         mode={appView}
-        isUnlocked={appUnlocked}
+        isUnlocked={Boolean(authUser)}
         onNavigate={navigatePublic}
         onLoginClick={openStudioOrLogin}
       />
     );
   }
 
-  if (authChecking) {
+  if (!firebaseAuthReady) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
-        <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-xs space-y-2">
+      <div className="flex min-h-screen items-center justify-center bg-blue-50/40 px-4">
+        <div className="w-full max-w-sm rounded-2xl border border-blue-200 bg-white p-6 text-center shadow-xs space-y-2">
           <img
-            src="/logo.png"
-            alt="TubePilot — Plan, Create, Grow"
+            src="/tubewave-logo.jpg"
+            alt="TubeWave — Plan, Create, Grow"
             className="mx-auto h-10 w-auto object-contain"
           />
-          <p className="text-xs text-slate-500">Checking workspace security...</p>
+          <p className="text-xs font-medium text-blue-800">Loading your TubeWave Studio...</p>
         </div>
       </div>
     );
   }
 
-  if (!appUnlocked) {
+  if (!authUser) {
     return (
-      <AppPasswordGate
-        mode={appAuthMode}
-        statusError={authStatusError}
-        onRetryStatus={checkAuthStatus}
-        onUnlocked={handleAppUnlocked}
-        onBackHome={() => navigatePublic('home')}
-        onOpenPrivacy={() => navigatePublic('privacy')}
-      />
+      <div className="flex min-h-screen items-start justify-center bg-gradient-to-b from-blue-50 via-white to-yellow-50/40 px-4 pt-12 pb-20 sm:items-center sm:py-12">
+        <div className="w-full max-w-md rounded-2xl border border-blue-200 bg-white p-7 shadow-sm space-y-5">
+          <div className="flex items-center justify-between gap-3">
+            <img
+              src="/tubewave-logo.jpg"
+              alt="TubeWave — Plan, Create, Grow"
+              className="h-10 w-auto object-contain"
+            />
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50 px-2.5 py-1 text-[11px] font-semibold text-orange-700 shrink-0">
+              Creator Studio
+            </span>
+          </div>
+
+          <div className="space-y-1.5">
+            <h1 className="font-display text-xl font-extrabold tracking-tight text-blue-950">
+              Sign in to TubeWave Studio
+            </h1>
+            <p className="text-xs leading-relaxed text-slate-600">
+              Use your Google account to connect your YouTube channels, optimize SEO metadata, build thumbnails, and publish directly.
+            </p>
+          </div>
+
+          {errorMsg && (
+            <div className="flex items-start gap-2 rounded-lg border border-orange-300 bg-orange-50 px-3 py-2.5 text-xs text-orange-900">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-orange-600" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
+
+          <GoogleSignInButton
+            onClick={() => {
+              void handleSignIn().catch(() => {});
+            }}
+            disabled={signingIn}
+            label={signingIn ? 'Signing in...' : 'Continue with Google'}
+            className="w-full justify-center py-3 text-sm"
+          />
+
+          <div className="flex items-center justify-between border-t border-blue-100 pt-4 text-xs">
+            <button
+              type="button"
+              onClick={() => navigatePublic('home')}
+              className="font-medium text-blue-700 hover:text-blue-950 hover:underline underline-offset-4"
+            >
+              ← Back to Home
+            </button>
+            <button
+              type="button"
+              onClick={() => navigatePublic('privacy')}
+              className="font-medium text-blue-700 hover:text-blue-950 hover:underline underline-offset-4"
+            >
+              Privacy Policy
+            </button>
+          </div>
+        </div>
+      </div>
     );
   }
 
@@ -826,6 +1112,25 @@ export default function App() {
         accessToken={accessToken}
         onSignIn={handleSignIn}
         onChannelImported={(importedChannel, importedPosts) => {
+          const alreadyExists = workspace.channels.some(
+            (c) =>
+              c.id === importedChannel.id ||
+              (importedChannel.youtubeChannelId &&
+                c.youtubeChannelId === importedChannel.youtubeChannelId)
+          );
+          if (
+            !alreadyExists &&
+            !isAdminUser &&
+            userAccount &&
+            userAccount.channelLimit !== -1 &&
+            workspace.channels.length >= userAccount.channelLimit
+          ) {
+            setErrorMsg(
+              `Channel limit reached: your ${PLAN_DEFINITIONS[userAccount.plan].label} plan allows up to ${formatChannelLimitLabel(userAccount.channelLimit)}. Contact admin to upgrade your plan.`
+            );
+            setChannelSearchOpen(false);
+            return;
+          }
           mergeImportedChannel(importedChannel, importedPosts);
           setActiveChannelId(importedChannel.id);
           setSelectedPostId('');
@@ -867,7 +1172,7 @@ export default function App() {
 
             <img
               src="/favicon-64x64.png"
-              alt="TubePilot"
+              alt="TubeWave"
               className="h-7 w-7 rounded-md object-contain lg:hidden shrink-0"
             />
 
@@ -954,8 +1259,48 @@ export default function App() {
               <div className="h-44 animate-pulse rounded-xl border border-slate-200 bg-white" />
               <div className="h-72 animate-pulse rounded-xl border border-slate-200 bg-white" />
             </div>
-          ) : activeTab === 'enquiries' ? (
-            <EnquiriesView />
+          ) : accountBlockReason && userAccount ? (
+            <AccountAccessGate
+              account={userAccount}
+              reason={accountBlockReason}
+              refreshing={accountRefreshing}
+              onRefresh={() => void handleRefreshAccount()}
+              onSignOut={() => void handleSignOut()}
+            />
+          ) : activeTab === 'users' && showAdminTabs ? (
+            appUnlocked ? (
+              <AdminUsersView
+                authUser={authUser}
+                currentAccount={userAccount}
+                isAdmin={isAdminUser}
+                signingIn={signingIn}
+                onSignIn={handleSignIn}
+              />
+            ) : (
+              <AppPasswordGate
+                inline
+                sectionLabel="User Management"
+                mode={appAuthMode}
+                checking={authChecking}
+                statusError={authStatusError}
+                onRetryStatus={checkAuthStatus}
+                onUnlocked={handleAppUnlocked}
+              />
+            )
+          ) : activeTab === 'enquiries' && showAdminTabs ? (
+            appUnlocked ? (
+              <EnquiriesView />
+            ) : (
+              <AppPasswordGate
+                inline
+                sectionLabel="Enquiries & Leads"
+                mode={appAuthMode}
+                checking={authChecking}
+                statusError={authStatusError}
+                onRetryStatus={checkAuthStatus}
+                onUnlocked={handleAppUnlocked}
+              />
+            )
           ) : !activeChannel ? (
             <div className="rounded-xl border border-slate-200 bg-white p-12 text-center space-y-4">
               <p className="text-sm font-semibold text-slate-900">

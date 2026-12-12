@@ -126,7 +126,7 @@ export const EnquiriesView: React.FC = () => {
 
                 <div className="border-t border-blue-100 pt-3 flex items-center justify-between gap-2">
                   <a
-                    href={`mailto:${safeMail}?subject=TubePilot%20Studio%20Enquiry%20Follow-up`}
+                    href={`mailto:${safeMail}?subject=TubeWave%20Studio%20Enquiry%20Follow-up`}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-orange-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-orange-600 transition-colors"
                   >
                     <Mail className="h-3 w-3" />

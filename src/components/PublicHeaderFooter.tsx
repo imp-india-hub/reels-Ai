@@ -30,12 +30,12 @@ export const PublicHeader: React.FC<PublicHeaderProps> = ({
         <button
           type="button"
           onClick={() => handleMobileNav('home')}
-          aria-label="TubePilot Studio Home"
+          aria-label="TubeWave Studio Home"
           className="inline-flex shrink-0 items-center rounded-lg py-0.5 transition-transform duration-200 hover:scale-[1.02] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-600"
         >
           <img
-            src="/logo.png"
-            alt="TubePilot — Plan, Create, Grow"
+            src="/tubewave-logo.jpg"
+            alt="TubeWave — Plan, Create, Grow"
             className="h-9 w-auto object-contain sm:h-11"
           />
         </button>
@@ -212,12 +212,12 @@ export const PublicFooter: React.FC<PublicFooterProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigate('home')}
-                aria-label="TubePilot Studio Home"
+                aria-label="TubeWave Studio Home"
                 className="inline-flex items-center rounded-xl bg-white px-2.5 py-1.5 shadow-md transition-transform duration-150 hover:scale-[1.02]"
               >
                 <img
-                  src="/logo.png"
-                  alt="TubePilot — Plan, Create, Grow"
+                  src="/tubewave-logo.jpg"
+                  alt="TubeWave — Plan, Create, Grow"
                   className="h-8 w-auto object-contain sm:h-9"
                 />
               </button>
@@ -306,7 +306,7 @@ export const PublicFooter: React.FC<PublicFooterProps> = ({
         </div>
 
         <div className="mt-10 flex flex-col items-start justify-between gap-2 border-t border-blue-700/70 pt-6 text-[11px] text-blue-200/85 sm:flex-row sm:items-center">
-          <p>&copy; {new Date().getFullYear()} TubePilot Studio · DMN Group, India. All rights reserved.</p>
+          <p>&copy; {new Date().getFullYear()} TubeWave Studio · DMN Group, India. All rights reserved.</p>
           <p>Uses official Google OAuth &amp; YouTube Data API v3.</p>
         </div>
       </div>

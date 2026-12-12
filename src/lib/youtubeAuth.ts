@@ -1,20 +1,15 @@
-import { initializeApp } from 'firebase/app';
 import {
-  getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
   User,
 } from 'firebase/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
+import { auth } from './firebase';
 
 export const SCOPES = [
   'https://www.googleapis.com/auth/youtube',
   'https://www.googleapis.com/auth/youtube.upload',
 ];
-
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
 
 function createGoogleProvider(forceConsent = true): GoogleAuthProvider {
   const provider = new GoogleAuthProvider();

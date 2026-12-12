@@ -7,8 +7,316 @@ import path from 'path';
 import tls from 'tls';
 import { FunctionDeclaration, GoogleGenAI, Type } from '@google/genai';
 import type { VideoPost, WorkspaceData, YouTubeChannel } from './src/types';
+import firebaseConfig from './firebase-applet-config.json' with { type: 'json' };
 
 dotenv.config();
+
+const SUPER_ADMIN_EMAIL = 'impressionschoolsindia@gmail.com';
+const FIREBASE_PROJECT_ID =
+  process.env.FIREBASE_PROJECT_ID?.trim() || firebaseConfig.projectId;
+const FIREBASE_DATABASE_ID =
+  process.env.FIREBASE_DATABASE_ID?.trim() ||
+  firebaseConfig.firestoreDatabaseId ||
+  '(default)';
+const GOOGLE_SECURETOKEN_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+const SAFE_UID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
+const ISO_DATE_REGEX = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
+
+interface VerifiedFirebaseUser {
+  uid: string;
+  email: string;
+  emailVerified: boolean;
+  idToken: string;
+}
+
+interface ResolvedAccountAccess {
+  isAdmin: boolean;
+  isActive: boolean;
+  reason?: string;
+  cachedAt: number;
+}
+
+let cachedGoogleCerts: Record<string, string> | null = null;
+let cachedGoogleCertsExpiresAt = 0;
+let lastForcedCertRefreshAt = 0;
+const accountAccessCache = new Map<string, ResolvedAccountAccess>();
+const ACCOUNT_ACCESS_CACHE_TTL_MS = 15_000;
+const adminLoginRateMap = new Map<string, number[]>();
+const ADMIN_LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const ADMIN_LOGIN_MAX_ATTEMPTS = 10;
+
+function checkAdminLoginRateLimit(key: string): boolean {
+  const now = Date.now();
+  const attempts = (adminLoginRateMap.get(key) ?? []).filter(
+    (ts) => now - ts < ADMIN_LOGIN_WINDOW_MS
+  );
+  if (attempts.length >= ADMIN_LOGIN_MAX_ATTEMPTS) {
+    adminLoginRateMap.set(key, attempts);
+    return false;
+  }
+  attempts.push(now);
+  adminLoginRateMap.set(key, attempts);
+  if (adminLoginRateMap.size > 500) {
+    for (const [k, list] of adminLoginRateMap.entries()) {
+      if (list.every((ts) => now - ts >= ADMIN_LOGIN_WINDOW_MS)) {
+        adminLoginRateMap.delete(k);
+      }
+    }
+  }
+  return true;
+}
+
+function decodeBase64UrlJson(segment: string): Record<string, unknown> | null {
+  try {
+    const normalized = segment.replace(/-/g, '+').replace(/_/g, '/');
+    const padLen = (4 - (normalized.length % 4)) % 4;
+    const raw = Buffer.from(normalized + '='.repeat(padLen), 'base64').toString('utf8');
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function decodeBase64UrlBuffer(segment: string): Buffer | null {
+  try {
+    const normalized = segment.replace(/-/g, '+').replace(/_/g, '/');
+    const padLen = (4 - (normalized.length % 4)) % 4;
+    return Buffer.from(normalized + '='.repeat(padLen), 'base64');
+  } catch {
+    return null;
+  }
+}
+
+async function getGoogleSecureTokenCerts(forceRefresh = false): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (
+    !forceRefresh &&
+    cachedGoogleCerts &&
+    now < cachedGoogleCertsExpiresAt
+  ) {
+    return cachedGoogleCerts;
+  }
+  if (forceRefresh && cachedGoogleCerts && now - lastForcedCertRefreshAt < 60_000) {
+    return cachedGoogleCerts;
+  }
+  if (forceRefresh) {
+    lastForcedCertRefreshAt = now;
+  }
+
+  const res = await fetch(GOOGLE_SECURETOKEN_CERTS_URL);
+  if (!res.ok) {
+    if (cachedGoogleCerts) return cachedGoogleCerts;
+    throw new Error(`Unable to fetch Google auth certificates (HTTP ${res.status}).`);
+  }
+  const cacheControl = res.headers.get('cache-control') || '';
+  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+  const maxAgeSec = maxAgeMatch
+    ? Math.max(60, Math.min(21_600, Number.parseInt(maxAgeMatch[1], 10)))
+    : 3_600;
+  const certs = (await res.json()) as Record<string, unknown>;
+  const cleanCerts: Record<string, string> = {};
+  for (const [k, v] of Object.entries(certs)) {
+    if (typeof v === 'string' && v.includes('BEGIN CERTIFICATE')) {
+      cleanCerts[k] = v;
+    }
+  }
+  cachedGoogleCerts = cleanCerts;
+  cachedGoogleCertsExpiresAt = now + maxAgeSec * 1000;
+  return cleanCerts;
+}
+
+function extractBearerToken(req: Request): string | null {
+  const authHeader = req.headers.authorization;
+  if (typeof authHeader !== 'string') return null;
+  const match = authHeader.match(/^Bearer\s+(\S+)$/i);
+  if (!match) return null;
+  const token = match[1].trim();
+  if (token.length < 20 || token.length > 16_384) return null;
+  return token;
+}
+
+async function verifyFirebaseIdToken(req: Request): Promise<VerifiedFirebaseUser | null> {
+  const idToken = extractBearerToken(req);
+  if (!idToken) return null;
+
+  const parts = idToken.split('.');
+  if (parts.length !== 3) return null;
+  const [headerSeg, payloadSeg, sigSeg] = parts;
+
+  const header = decodeBase64UrlJson(headerSeg);
+  if (!header || header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) {
+    return null;
+  }
+
+  const payload = decodeBase64UrlJson(payloadSeg);
+  if (!payload) return null;
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expectedIssuer = `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`;
+  if (payload.aud !== FIREBASE_PROJECT_ID || payload.iss !== expectedIssuer) {
+    return null;
+  }
+  if (
+    typeof payload.sub !== 'string' ||
+    !SAFE_UID_REGEX.test(payload.sub) ||
+    typeof payload.exp !== 'number' ||
+    payload.exp <= nowSec - 30 ||
+    typeof payload.iat !== 'number' ||
+    payload.iat > nowSec + 300
+  ) {
+    return null;
+  }
+  if (typeof payload.auth_time === 'number' && payload.auth_time > nowSec + 300) {
+    return null;
+  }
+  if (payload.email_verified !== true || typeof payload.email !== 'string') {
+    return null;
+  }
+
+  const signature = decodeBase64UrlBuffer(sigSeg);
+  if (!signature || signature.length === 0) return null;
+
+  let certs: Record<string, string>;
+  try {
+    certs = await getGoogleSecureTokenCerts(false);
+    if (!certs[header.kid]) {
+      certs = await getGoogleSecureTokenCerts(true);
+    }
+  } catch {
+    return null;
+  }
+
+  const certPem = certs[header.kid];
+  if (!certPem) return null;
+
+  let verified = false;
+  try {
+    verified = crypto.verify(
+      'RSA-SHA256',
+      Buffer.from(`${headerSeg}.${payloadSeg}`, 'utf8'),
+      certPem,
+      signature
+    );
+  } catch {
+    return null;
+  }
+  if (!verified) return null;
+
+  return {
+    uid: payload.sub,
+    email: payload.email.trim().toLowerCase(),
+    emailVerified: true,
+    idToken,
+  };
+}
+
+async function resolveAccountAccess(
+  user: VerifiedFirebaseUser
+): Promise<ResolvedAccountAccess> {
+  if (user.emailVerified && user.email === SUPER_ADMIN_EMAIL) {
+    return { isAdmin: true, isActive: true, cachedAt: Date.now() };
+  }
+
+  const now = Date.now();
+  const cached = accountAccessCache.get(user.uid);
+  if (cached && now - cached.cachedAt < ACCOUNT_ACCESS_CACHE_TTL_MS) {
+    return cached;
+  }
+
+  const baseUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    FIREBASE_PROJECT_ID
+  )}/databases/${encodeURIComponent(FIREBASE_DATABASE_ID)}/documents`;
+  const headers = { Authorization: `Bearer ${user.idToken}` };
+
+  let result: ResolvedAccountAccess = {
+    isAdmin: false,
+    isActive: false,
+    reason: 'Your account is awaiting admin approval.',
+    cachedAt: now,
+  };
+
+  try {
+    // Check delegated admin grant (/admins/{uid} allows owner get)
+    const adminRes = await fetch(
+      `${baseUrl}/admins/${encodeURIComponent(user.uid)}`,
+      { headers }
+    );
+    if (adminRes.ok) {
+      result = { isAdmin: true, isActive: true, cachedAt: now };
+    } else {
+      // Check user's own Firestore account status (/users/{uid} allows owner get)
+      const userRes = await fetch(
+        `${baseUrl}/users/${encodeURIComponent(user.uid)}`,
+        { headers }
+      );
+      if (userRes.ok) {
+        const docJson = (await userRes.json()) as {
+          fields?: Record<string, { stringValue?: string }>;
+        };
+        const status = docJson.fields?.status?.stringValue || 'pending';
+        const role = docJson.fields?.role?.stringValue || 'user';
+        const expiresAt = docJson.fields?.expiresAt?.stringValue || '';
+        const todayUtc = new Date().toISOString().slice(0, 10);
+        const expired =
+          role !== 'admin' &&
+          Boolean(expiresAt) &&
+          ISO_DATE_REGEX.test(expiresAt) &&
+          expiresAt < todayUtc;
+
+        if (status === 'suspended') {
+          result = {
+            isAdmin: false,
+            isActive: false,
+            reason: 'Your account has been paused by an administrator.',
+            cachedAt: now,
+          };
+        } else if (status !== 'active') {
+          result = {
+            isAdmin: false,
+            isActive: false,
+            reason: 'Your account is pending admin approval.',
+            cachedAt: now,
+          };
+        } else if (expired) {
+          result = {
+            isAdmin: false,
+            isActive: false,
+            reason: 'Your subscription or trial has expired. Contact admin to renew.',
+            cachedAt: now,
+          };
+        } else {
+          result = { isAdmin: false, isActive: true, cachedAt: now };
+        }
+      }
+    }
+  } catch {
+    result = {
+      isAdmin: false,
+      isActive: false,
+      reason: 'Unable to verify account status right now. Please retry.',
+      cachedAt: now,
+    };
+  }
+
+  accountAccessCache.set(user.uid, result);
+  if (accountAccessCache.size > 500) {
+    for (const [k, val] of accountAccessCache.entries()) {
+      if (now - val.cachedAt >= ACCOUNT_ACCESS_CACHE_TTL_MS) {
+        accountAccessCache.delete(k);
+      }
+    }
+  }
+  return result;
+}
+
+interface AuthenticatedRequest extends Request {
+  firebaseUser?: VerifiedFirebaseUser;
+  accountAccess?: ResolvedAccountAccess;
+}
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DB_FILE = path.join(DATA_DIR, 'studio-db.json');
@@ -118,15 +426,15 @@ async function sendEnquiryNotificationEmail(enquiry: StoredEnquiry): Promise<boo
     process.env.CONTACT_TO_EMAIL?.trim() || 'impressionschoolsindia@gmail.com'
   );
   if (!SIMPLE_EMAIL_REGEX.test(targetEmail)) {
-    console.warn('[TubePilot Enquiry] Invalid CONTACT_TO_EMAIL configuration.');
+    console.warn('[TubeWave Enquiry] Invalid CONTACT_TO_EMAIL configuration.');
     return false;
   }
 
   const safeNameHeader = stripHeaderNewlines(enquiry.name);
   const safeReplyTo = stripHeaderNewlines(enquiry.email);
-  const subject = `New TubePilot Studio Demo Enquiry — ${safeNameHeader}`;
+  const subject = `New TubeWave Studio Demo Enquiry — ${safeNameHeader}`;
   const text = [
-    'New demo enquiry received from TubePilot Studio:',
+    'New demo enquiry received from TubeWave Studio:',
     '',
     `Name: ${enquiry.name}`,
     `Phone Number: ${enquiry.number}`,
@@ -138,7 +446,7 @@ async function sendEnquiryNotificationEmail(enquiry: StoredEnquiry): Promise<boo
   const html = `
     <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;border:1px solid #bfdbfe;border-radius:12px;overflow:hidden;">
       <div style="background:linear-gradient(90deg,#1d4ed8,#f97316);padding:18px 24px;color:#ffffff;">
-        <h2 style="margin:0;font-size:18px;">New TubePilot Studio Enquiry</h2>
+        <h2 style="margin:0;font-size:18px;">New TubeWave Studio Enquiry</h2>
         <p style="margin:4px 0 0;font-size:12px;color:#fef3c7;">Captured from your public homepage form</p>
       </div>
       <div style="padding:22px 24px;background:#ffffff;color:#172554;font-size:14px;line-height:1.6;">
@@ -154,7 +462,7 @@ async function sendEnquiryNotificationEmail(enquiry: StoredEnquiry): Promise<boo
   if (resendApiKey) {
     try {
       const fromAddress = stripHeaderNewlines(
-        process.env.CONTACT_FROM_EMAIL?.trim() || 'TubePilot Studio <onboarding@resend.dev>'
+        process.env.CONTACT_FROM_EMAIL?.trim() || 'TubeWave Studio <onboarding@resend.dev>'
       );
       const response = await fetch('https://api.resend.com/emails', {
         method: 'POST',
@@ -173,13 +481,13 @@ async function sendEnquiryNotificationEmail(enquiry: StoredEnquiry): Promise<boo
         signal: AbortSignal.timeout(8000),
       });
       if (response.ok) {
-        console.log('[TubePilot Enquiry] Email notification sent via Resend.');
+        console.log('[TubeWave Enquiry] Email notification sent via Resend.');
         return true;
       }
-      console.warn(`[TubePilot Enquiry] Resend returned HTTP ${response.status}.`);
+      console.warn(`[TubeWave Enquiry] Resend returned HTTP ${response.status}.`);
     } catch (err) {
       console.warn(
-        '[TubePilot Enquiry] Resend delivery error:',
+        '[TubeWave Enquiry] Resend delivery error:',
         err instanceof Error ? err.message : 'Unknown error'
       );
     }
@@ -193,7 +501,7 @@ async function sendEnquiryNotificationEmail(enquiry: StoredEnquiry): Promise<boo
       const parsedPort = Number(process.env.SMTP_PORT?.trim() || '465');
       const smtpPort = Number.isFinite(parsedPort) && parsedPort > 0 && parsedPort <= 65535 ? parsedPort : 465;
       const fromAddress = stripHeaderNewlines(
-        process.env.CONTACT_FROM_EMAIL?.trim() || `TubePilot Studio <${smtpUser}>`
+        process.env.CONTACT_FROM_EMAIL?.trim() || `TubeWave Studio <${smtpUser}>`
       );
       await sendViaNativeSmtp({
         host: smtpHost,
@@ -208,11 +516,11 @@ async function sendEnquiryNotificationEmail(enquiry: StoredEnquiry): Promise<boo
         text,
         html,
       });
-      console.log('[TubePilot Enquiry] Email notification sent via SMTP.');
+      console.log('[TubeWave Enquiry] Email notification sent via SMTP.');
       return true;
     } catch (err) {
       console.warn(
-        '[TubePilot Enquiry] SMTP delivery error:',
+        '[TubeWave Enquiry] SMTP delivery error:',
         err instanceof Error ? err.message : 'Unknown error'
       );
     }
@@ -220,7 +528,7 @@ async function sendEnquiryNotificationEmail(enquiry: StoredEnquiry): Promise<boo
 
   if (!resendApiKey && !(smtpUser && smtpPass)) {
     console.info(
-      '[TubePilot Enquiry] Email forwarding is not configured yet. Add RESEND_API_KEY or SMTP_USER + SMTP_PASS in Secrets/Env to forward leads to your inbox.'
+      '[TubeWave Enquiry] Email forwarding is not configured yet. Add RESEND_API_KEY or SMTP_USER + SMTP_PASS in Secrets/Env to forward leads to your inbox.'
     );
   }
   return false;
@@ -349,7 +657,7 @@ async function sendViaNativeSmtp(opts: {
       throw new Error(`SMTP greeting rejected (${greeting.code})`);
     }
 
-    await io.sendCommand('EHLO tubepilot.local', [250]);
+    await io.sendCommand('EHLO tubewave.local', [250]);
 
     if (!useImplicitTls) {
       await io.sendCommand('STARTTLS', [220]);
@@ -370,7 +678,7 @@ async function sendViaNativeSmtp(opts: {
       });
       socket = upgraded;
       io = createReader(socket);
-      await io.sendCommand('EHLO tubepilot.local', [250]);
+      await io.sendCommand('EHLO tubewave.local', [250]);
     }
 
     await io.sendCommand('AUTH LOGIN', [334]);
@@ -382,7 +690,7 @@ async function sendViaNativeSmtp(opts: {
     await io.sendCommand('DATA', [354]);
 
     const boundary = `tp_${crypto.randomBytes(12).toString('hex')}`;
-    const messageId = `<${crypto.randomBytes(12).toString('hex')}@tubepilot.local>`;
+    const messageId = `<${crypto.randomBytes(12).toString('hex')}@tubewave.local>`;
     const mimePayload = [
       `Date: ${new Date().toUTCString()}`,
       `Message-ID: ${messageId}`,
@@ -949,31 +1257,54 @@ export function createApiApp() {
   const app = express();
   app.use(express.json({ limit: '10mb' }));
 
-  // App Password Authentication Routes (publicly reachable to unlock or perform one-time setup)
-  app.get('/api/app-auth/status', (req: Request, res: Response) => {
+  async function requireVerifiedAdmin(
+    req: AuthenticatedRequest,
+    res: Response
+  ): Promise<VerifiedFirebaseUser | null> {
+    const user = await verifyFirebaseIdToken(req);
+    if (!user) {
+      res.status(401).json({ error: 'Please sign in with your verified Google account.' });
+      return null;
+    }
+    const access = await resolveAccountAccess(user);
+    if (!access.isAdmin) {
+      res.status(403).json({ error: 'Admin access required.' });
+      return null;
+    }
+    req.firebaseUser = user;
+    req.accountAccess = access;
+    return user;
+  }
+
+  // Admin-Only App Password Routes (requires verified Admin Google Sign-In first)
+  app.get('/api/app-auth/status', async (req: AuthenticatedRequest, res: Response) => {
+    const admin = await requireVerifiedAdmin(req, res);
+    if (!admin) return;
     const mode = getAuthMode(req);
     const unlocked =
       mode !== 'setup_required' && verifySessionToken(extractAppSessionToken(req));
     res.json({ mode, unlocked });
   });
 
-  app.post('/api/app-auth/setup', (req: Request, res: Response) => {
+  app.post('/api/app-auth/setup', async (req: AuthenticatedRequest, res: Response) => {
+    const admin = await requireVerifiedAdmin(req, res);
+    if (!admin) return;
     if (setupInProgress) {
-      res.status(409).json({ error: 'Password setup already in progress.' });
+      res.status(409).json({ error: 'Admin password setup already in progress.' });
       return;
     }
     setupInProgress = true;
     try {
       if (getAuthMode(req) !== 'setup_required') {
         res.status(409).json({
-          error: 'App password has already been configured. Please sign in instead.',
+          error: 'Admin password has already been configured. Please enter it to unlock.',
         });
         return;
       }
       const { password } = (req.body ?? {}) as { password?: string };
       if (typeof password !== 'string' || password.length < 6 || password.length > 128) {
         res.status(400).json({
-          error: 'Password must be between 6 and 128 characters.',
+          error: 'Admin password must be between 6 and 128 characters.',
         });
         return;
       }
@@ -987,15 +1318,26 @@ export function createApiApp() {
     }
   });
 
-  app.post('/api/app-auth/login', (req: Request, res: Response) => {
+  app.post('/api/app-auth/login', async (req: AuthenticatedRequest, res: Response) => {
+    const admin = await requireVerifiedAdmin(req, res);
+    if (!admin) return;
+
+    const rateKey = `admin:${admin.uid}`;
+    if (!checkAdminLoginRateLimit(rateKey)) {
+      res.status(429).json({
+        error: 'Too many admin password attempts. Please wait 15 minutes and try again.',
+      });
+      return;
+    }
+
     const mode = getAuthMode(req);
     if (mode === 'setup_required') {
-      res.status(400).json({ error: 'App password has not been set yet.' });
+      res.status(400).json({ error: 'Admin password has not been set yet.' });
       return;
     }
     const { password } = (req.body ?? {}) as { password?: string };
     if (typeof password !== 'string' || password.length === 0) {
-      res.status(400).json({ error: 'Enter the app password.' });
+      res.status(400).json({ error: 'Enter the admin password.' });
       return;
     }
 
@@ -1006,23 +1348,26 @@ export function createApiApp() {
       : storedHash ? verifyScryptPassword(password, storedHash) : false;
 
     if (!valid) {
-      res.status(401).json({ error: 'Incorrect app password.' });
+      res.status(401).json({ error: 'Incorrect admin password.' });
       return;
     }
 
+    adminLoginRateMap.delete(rateKey);
     const token = issueSessionToken();
     const claimedHashToken = storedHash ? issueClaimedHashToken(storedHash) : undefined;
     res.json({ token, claimedHashToken, mode });
   });
 
-  app.post('/api/app-auth/change', (req: Request, res: Response) => {
+  app.post('/api/app-auth/change', async (req: AuthenticatedRequest, res: Response) => {
+    const admin = await requireVerifiedAdmin(req, res);
+    if (!admin) return;
     if (!verifySessionToken(extractAppSessionToken(req))) {
-      res.status(401).json({ error: 'Valid app session required.' });
+      res.status(401).json({ error: 'Admin password authentication required.' });
       return;
     }
     if (process.env.APP_PASSWORD?.trim()) {
       res.status(400).json({
-        error: 'App password is controlled by the APP_PASSWORD environment variable.',
+        error: 'Admin password is controlled by the APP_PASSWORD environment variable.',
       });
       return;
     }
@@ -1032,7 +1377,7 @@ export function createApiApp() {
       newPassword?: string;
     };
     if (!stored || typeof currentPassword !== 'string' || !verifyScryptPassword(currentPassword, stored)) {
-      res.status(401).json({ error: 'Current password is incorrect.' });
+      res.status(401).json({ error: 'Current admin password is incorrect.' });
       return;
     }
     if (typeof newPassword !== 'string' || newPassword.length < 6 || newPassword.length > 128) {
@@ -1084,7 +1429,7 @@ export function createApiApp() {
     };
 
     persistEnquiry(enquiry);
-    console.log('[TubePilot Enquiry Captured]', {
+    console.log('[TubeWave Enquiry Captured]', {
       id: enquiry.id,
       createdAt: enquiry.createdAt,
     });
@@ -1098,20 +1443,39 @@ export function createApiApp() {
     res.json({ ok: true, message: 'Enquiry received successfully.' });
   });
 
-  // Enforce server-side app password session check on all protected /api/* routes
-  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+  // Enforce verified Firebase Google Sign-In & active account status on all creator /api/* routes
+  app.use('/api', async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     if (req.path.startsWith('/app-auth/') || (req.path === '/contact' && req.method === 'POST')) {
       next();
       return;
     }
-    if (!verifySessionToken(extractAppSessionToken(req))) {
-      res.status(401).json({ error: 'App password authentication required.' });
+    const user = await verifyFirebaseIdToken(req);
+    if (!user) {
+      res.status(401).json({ error: 'Please sign in with Google to use TubeWave Studio.' });
       return;
     }
+    const access = await resolveAccountAccess(user);
+    if (!access.isActive) {
+      res.status(403).json({
+        error: access.reason || 'Your account does not currently have active access.',
+      });
+      return;
+    }
+    req.firebaseUser = user;
+    req.accountAccess = access;
     next();
   });
 
-  app.get('/api/contact', (_req: Request, res: Response) => {
+  // Admin-only enquiries inbox (requires BOTH Admin Google role AND unlocked Admin App Password)
+  app.get('/api/contact', (req: AuthenticatedRequest, res: Response) => {
+    if (!req.accountAccess?.isAdmin) {
+      res.status(403).json({ error: 'Admin access required.' });
+      return;
+    }
+    if (!verifySessionToken(extractAppSessionToken(req))) {
+      res.status(401).json({ error: 'Admin password authentication required.' });
+      return;
+    }
     const diskList = loadEnquiriesFromDisk();
     const seen = new Set<string>();
     const merged: StoredEnquiry[] = [];
@@ -1651,7 +2015,7 @@ Return JSON with:
       };
 
       const ai = getAiClient();
-      const systemContext = `You are TubePilot Page Agent, an operational YouTube channel manager and SEO strategist.
+      const systemContext = `You are TubeWave Page Agent, an operational YouTube channel manager and SEO strategist.
 Active Channel: ${activeChannel.name} (${activeChannel.handle}) [ID: ${activeChannel.id}]
 Niche: ${activeChannel.niche}
 Audience: ${activeChannel.targetAudience}
@@ -1753,7 +2117,7 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
                 durationLabel: isShort ? '0:45' : '11:30',
                 fontScale: 1,
               },
-              seoNotes: ['Created by TubePilot Page Agent'],
+              seoNotes: ['Created by TubeWave Page Agent'],
               updatedAt: new Date().toISOString(),
             };
             createdPosts.push(newPost);

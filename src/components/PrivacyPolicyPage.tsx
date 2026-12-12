@@ -72,10 +72,10 @@ export const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
             <div className="flex items-center gap-2 text-xs text-slate-500">
               <img
                 src="/favicon-64x64.png"
-                alt="TubePilot"
+                alt="TubeWave"
                 className="h-5 w-5 rounded-sm object-contain"
               />
-              <span className="font-medium text-slate-700">TubePilot Studio</span>
+              <span className="font-medium text-slate-700">TubeWave Studio</span>
               <span aria-hidden="true">·</span>
               <span>Last updated November 29, 2026</span>
             </div>
@@ -84,8 +84,8 @@ export const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
             </h1>
             <p className="max-w-2xl text-sm leading-relaxed text-slate-600">
               {isTerms
-                ? 'Rules and responsibilities for using TubePilot Studio to manage YouTube channels, draft video metadata, and publish content via official YouTube APIs.'
-                : 'How TubePilot Studio accesses, uses, protects, and handles Google and YouTube user data in compliance with the Google API Services User Data Policy.'}
+                ? 'Rules and responsibilities for using TubeWave Studio to manage YouTube channels, draft video metadata, and publish content via official YouTube APIs.'
+                : 'How TubeWave Studio accesses, uses, protects, and handles Google and YouTube user data in compliance with the Google API Services User Data Policy.'}
             </p>
           </header>
 
@@ -96,7 +96,7 @@ export const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
                   1. Overview &amp; Operator Information
                 </h2>
                 <p>
-                  TubePilot Studio (&ldquo;the Application&rdquo;) is a creator workflow tool for preparing, optimizing, and publishing YouTube videos (16:9 long-form and 9:16 Shorts) directly to YouTube channels authorized by the signed-in creator. For privacy inquiries or data requests, contact{' '}
+                  TubeWave Studio (&ldquo;the Application&rdquo;) is a creator workflow tool for preparing, optimizing, and publishing YouTube videos (16:9 long-form and 9:16 Shorts) directly to YouTube channels authorized by the signed-in creator. For privacy inquiries or data requests, contact{' '}
                   <a
                     href="mailto:impressionschoolsindia@gmail.com"
                     className="font-medium text-slate-900 underline underline-offset-4"
@@ -147,7 +147,7 @@ export const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
                 </h2>
                 <ul className="list-disc space-y-2 pl-5">
                   <li>
-                    <span className="font-semibold text-slate-900">No Google Passwords Stored:</span> Authentication happens exclusively through official Google OAuth and YouTube Data API v3. TubePilot Studio never sees, collects, or stores your Google account password.
+                    <span className="font-semibold text-slate-900">No Google Passwords Stored:</span> Authentication happens exclusively through official Google OAuth and YouTube Data API v3. TubeWave Studio never sees, collects, or stores your Google account password.
                   </li>
                   <li>
                     <span className="font-semibold text-slate-900">In-Memory OAuth Tokens:</span> Your Google/YouTube OAuth access token is kept strictly in your browser&rsquo;s active JavaScript memory and is never persisted in <code className="font-mono text-xs">localStorage</code>, <code className="font-mono text-xs">sessionStorage</code>, or server databases. Signing out or closing the browser tab clears the token immediately.
@@ -169,7 +169,7 @@ export const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
                   </h2>
                 </div>
                 <p className="text-sm text-slate-700">
-                  TubePilot Studio&rsquo;s use and transfer to any other app of information received from Google APIs will adhere to the{' '}
+                  TubeWave Studio&rsquo;s use and transfer to any other app of information received from Google APIs will adhere to the{' '}
                   <a
                     href="https://developers.google.com/terms/api-services-user-data-policy"
                     target="_blank"
@@ -192,7 +192,7 @@ export const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
                   5. Revoking Access &amp; Deleting Local Data
                 </h2>
                 <p>
-                  You may disconnect your account at any time inside the Application using the Sign Out button, clear your browser&rsquo;s site storage to remove local drafts, and revoke TubePilot Studio&rsquo;s access completely from your{' '}
+                  You may disconnect your account at any time inside the Application using the Sign Out button, clear your browser&rsquo;s site storage to remove local drafts, and revoke TubeWave Studio&rsquo;s access completely from your{' '}
                   <a
                     href="https://myaccount.google.com/permissions"
                     target="_blank"
@@ -219,7 +219,7 @@ export const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
                   1. Acceptance of Terms
                 </h2>
                 <p>
-                  By accessing or using TubePilot Studio, you agree to comply with these Terms of Service as well as the{' '}
+                  By accessing or using TubeWave Studio, you agree to comply with these Terms of Service as well as the{' '}
                   <a
                     href="https://www.youtube.com/t/terms"
                     target="_blank"
@@ -237,7 +237,7 @@ export const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
                   2. Authorized Channel Use
                 </h2>
                 <p>
-                  You are responsible for all videos, thumbnails, descriptions, tags, and comments published through your authorized YouTube accounts. You must own or hold valid rights to all media uploaded through TubePilot Studio.
+                  You are responsible for all videos, thumbnails, descriptions, tags, and comments published through your authorized YouTube accounts. You must own or hold valid rights to all media uploaded through TubeWave Studio.
                 </p>
               </section>
 

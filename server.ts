@@ -23,7 +23,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`TubePilot Studio server listening on http://0.0.0.0:${PORT}`);
+    console.log(`TubeWave Studio server listening on http://0.0.0.0:${PORT}`);
   });
 }
 

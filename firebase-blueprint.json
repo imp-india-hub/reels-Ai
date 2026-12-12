@@ -1,0 +1,300 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Registered TubeWave Studio user profile with role, subscription plan, channel cap, approval status, and expiry date.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Lowercase verified Google account email address.",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name from Google profile or edited by admin.",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional HTTPS avatar URL or empty string.",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "role": {
+          "type": "string",
+          "description": "Access role controlling Admin Users and Enquiries visibility.",
+          "enum": ["admin", "user"]
+        },
+        "status": {
+          "type": "string",
+          "description": "Account access state enforced on studio entry.",
+          "enum": ["active", "pending", "suspended"]
+        },
+        "plan": {
+          "type": "string",
+          "description": "Assigned TubeWave Studio subscription tier.",
+          "enum": ["solo", "growth", "agency"]
+        },
+        "channelLimit": {
+          "type": "number",
+          "description": "Maximum allowed YouTube channels (-1 means unlimited, otherwise 1 to 100)."
+        },
+        "connectedChannelsCount": {
+          "type": "number",
+          "description": "Current count of connected YouTube channels reported by the client workspace (0 to 1000)."
+        },
+        "expiresAt": {
+          "type": "string",
+          "description": "Optional YYYY-MM-DD expiry or renewal date, or empty string for no expiry.",
+          "minLength": 0,
+          "maxLength": 10,
+          "pattern": "^(|[0-9]{4}-[0-9]{2}-[0-9]{2})$"
+        },
+        "notes": {
+          "type": "string",
+          "description": "Admin-only internal customer note (e.g. payment reference or UPI receipt).",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "inviteId": {
+          "type": "string",
+          "description": "Optional invite document ID claimed atomically during signup, or empty string.",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^(|[a-zA-Z0-9_\\-]+)$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the account was first created (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last account modification."
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the user's most recent Google sign-in."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "photoURL",
+        "role",
+        "status",
+        "plan",
+        "channelLimit",
+        "connectedChannelsCount",
+        "expiresAt",
+        "notes",
+        "inviteId",
+        "createdAt",
+        "updatedAt",
+        "lastLoginAt"
+      ]
+    },
+    "AdminGrant": {
+      "title": "AdminGrant",
+      "description": "Trusted lookup document granting delegated admin privileges to a specific Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Granted admin Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Admin account email for audit display.",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "grantedBy": {
+          "type": "string",
+          "description": "UID of the admin who granted access (immutable).",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin access was granted (immutable)."
+        }
+      },
+      "required": ["uid", "email", "grantedBy", "createdAt"]
+    },
+    "PlatformSettings": {
+      "title": "PlatformSettings",
+      "description": "Global signup approval, user cap, and default trial configuration stored at /settings/platform.",
+      "type": "object",
+      "properties": {
+        "requireApproval": {
+          "type": "boolean",
+          "description": "When true, new self-registered Google accounts start in pending status until approved by an admin."
+        },
+        "maxActiveUsers": {
+          "type": "number",
+          "description": "Global cap on active accounts (0 means unlimited, max 100000)."
+        },
+        "defaultTrialDays": {
+          "type": "number",
+          "description": "Default number of trial days used by admin quick actions (0 to 365)."
+        },
+        "defaultPlan": {
+          "type": "string",
+          "description": "Default plan suggested when adding or approving users.",
+          "enum": ["solo", "growth", "agency"]
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "UID of the admin who last updated platform settings.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last update."
+        }
+      },
+      "required": [
+        "requireApproval",
+        "maxActiveUsers",
+        "defaultTrialDays",
+        "defaultPlan",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "UserInvite": {
+      "title": "UserInvite",
+      "description": "Admin-created pre-approval invite binding an email address to a paid plan, channel limit, and optional expiry date before the user's first sign-in.",
+      "type": "object",
+      "properties": {
+        "inviteId": {
+          "type": "string",
+          "description": "Unique identifier matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Lowercase customer Google email being pre-approved.",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Customer display name for admin reference.",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "plan": {
+          "type": "string",
+          "description": "Pre-assigned subscription plan.",
+          "enum": ["solo", "growth", "agency"]
+        },
+        "channelLimit": {
+          "type": "number",
+          "description": "Pre-assigned YouTube channel cap (-1 for unlimited, or 1 to 100)."
+        },
+        "expiresAt": {
+          "type": "string",
+          "description": "Optional YYYY-MM-DD expiry date or empty string.",
+          "minLength": 0,
+          "maxLength": 10,
+          "pattern": "^(|[0-9]{4}-[0-9]{2}-[0-9]{2})$"
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional admin-only note.",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "description": "Invite lifecycle state (claimed is terminal unless reset by admin).",
+          "enum": ["pending", "claimed"]
+        },
+        "claimedByUid": {
+          "type": "string",
+          "description": "UID of the user who claimed this invite, or empty string while pending.",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^(|[a-zA-Z0-9_\\-]+)$"
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "UID of the admin who created the invite (immutable).",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the invite was created (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last invite update."
+        }
+      },
+      "required": [
+        "inviteId",
+        "email",
+        "displayName",
+        "plan",
+        "channelLimit",
+        "expiresAt",
+        "notes",
+        "status",
+        "claimedByUid",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Private user account documents containing email, role, status, plan, channelLimit, and expiry."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminGrant" },
+      "description": "Delegated admin grant documents checked by isAdmin() rules."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/PlatformSettings" },
+      "description": "Platform-wide user management configuration (single document: platform)."
+    },
+    "/invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/UserInvite" },
+      "description": "Pre-approved customer email invites assigning plan, channel limit, and expiry before first login."
+    }
+  }
+}
