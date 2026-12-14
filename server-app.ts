@@ -319,9 +319,9 @@ interface AuthenticatedRequest extends Request {
 }
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
-const DB_FILE = path.join(DATA_DIR, 'studio-db.json');
+const WORKSPACES_DIR = path.join(DATA_DIR, 'workspaces');
 const AUTH_FILE = path.join(DATA_DIR, 'app-auth.json');
-let memoryDb: WorkspaceData | null = null;
+const userWorkspaces = new Map<string, WorkspaceData>();
 let claimedPasswordHashMemory: string | null = null;
 let setupInProgress = false;
 
@@ -1198,36 +1198,72 @@ export function getSeedData(): WorkspaceData {
   return { channels, posts };
 }
 
-function readDb(): WorkspaceData {
-  if (memoryDb) {
-    return memoryDb;
-  }
-  try {
-    if (fs.existsSync(DB_FILE)) {
-      const raw = fs.readFileSync(DB_FILE, 'utf-8');
-      const parsed = JSON.parse(raw) as WorkspaceData;
-      if (Array.isArray(parsed.channels) && Array.isArray(parsed.posts)) {
-        memoryDb = parsed;
-        return parsed;
-      }
-    }
-  } catch {
-    // Ignore FS read failures in serverless environments
-  }
-  const seed = getSeedData();
-  writeDb(seed);
-  return seed;
+function sanitizeOwnedWorkspace(data: Partial<WorkspaceData> | null | undefined): WorkspaceData {
+  const rawChannels = Array.isArray(data?.channels) ? data.channels : [];
+  const ownedChannels = rawChannels.filter(
+    (c): c is YouTubeChannel =>
+      Boolean(
+        c &&
+          typeof c.id === 'string' &&
+          c.isAuthorizedOwned === true &&
+          typeof c.youtubeChannelId === 'string' &&
+          c.youtubeChannelId.trim().length > 0 &&
+          !c.isTemporaryPreview
+      )
+  );
+  const allowedIds = new Set(ownedChannels.map((c) => c.id));
+  const rawPosts = Array.isArray(data?.posts) ? data.posts : [];
+  const ownedPosts = rawPosts.filter(
+    (p): p is VideoPost =>
+      Boolean(p && typeof p.id === 'string' && allowedIds.has(p.channelId))
+  );
+  return { channels: ownedChannels, posts: ownedPosts };
 }
 
-function writeDb(data: WorkspaceData): void {
-  memoryDb = data;
-  try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
+function getUserWorkspaceFile(uid: string): string | null {
+  if (!SAFE_UID_REGEX.test(uid)) return null;
+  return path.join(WORKSPACES_DIR, `${uid}.json`);
+}
+
+function readUserDb(uid: string): WorkspaceData {
+  if (!SAFE_UID_REGEX.test(uid)) {
+    return { channels: [], posts: [] };
+  }
+  const cached = userWorkspaces.get(uid);
+  if (cached) {
+    return sanitizeOwnedWorkspace(cached);
+  }
+  const filePath = getUserWorkspaceFile(uid);
+  if (filePath) {
+    try {
+      if (fs.existsSync(filePath)) {
+        const raw = fs.readFileSync(filePath, 'utf-8');
+        const sanitized = sanitizeOwnedWorkspace(JSON.parse(raw) as WorkspaceData);
+        userWorkspaces.set(uid, sanitized);
+        return sanitized;
+      }
+    } catch {
+      // Ignore FS read failures in serverless environments
     }
-    fs.writeFileSync(DB_FILE, JSON.stringify(data, null, 2), 'utf-8');
+  }
+  const empty: WorkspaceData = { channels: [], posts: [] };
+  userWorkspaces.set(uid, empty);
+  return empty;
+}
+
+function writeUserDb(uid: string, data: WorkspaceData): void {
+  if (!SAFE_UID_REGEX.test(uid)) return;
+  const sanitized = sanitizeOwnedWorkspace(data);
+  userWorkspaces.set(uid, sanitized);
+  const filePath = getUserWorkspaceFile(uid);
+  if (!filePath) return;
+  try {
+    if (!fs.existsSync(WORKSPACES_DIR)) {
+      fs.mkdirSync(WORKSPACES_DIR, { recursive: true });
+    }
+    fs.writeFileSync(filePath, JSON.stringify(sanitized, null, 2), 'utf-8');
   } catch {
-    // Read-only filesystem (e.g. Vercel serverless) — client persists state locally & live on YouTube
+    // Read-only filesystem (e.g. Vercel serverless) — client persists state per-UID & live on YouTube
   }
 }
 
@@ -1445,7 +1481,18 @@ export function createApiApp() {
 
   // Enforce verified Firebase Google Sign-In & active account status on all creator /api/* routes
   app.use('/api', async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    if (req.path.startsWith('/app-auth/') || (req.path === '/contact' && req.method === 'POST')) {
+    if (
+      req.path.startsWith('/app-auth/') ||
+      (req.path === '/contact' && req.method === 'POST') ||
+      req.path.startsWith('/youtube/search-channels') ||
+      req.path.startsWith('/youtube/preview-channel')
+    ) {
+      const user = await verifyFirebaseIdToken(req);
+      if (user) {
+        req.firebaseUser = user;
+        const access = await resolveAccountAccess(user);
+        req.accountAccess = access;
+      }
       next();
       return;
     }
@@ -1489,21 +1536,31 @@ export function createApiApp() {
     res.json({ enquiries: merged });
   });
 
-  // Workspace CRUD API (best-effort; browser persists working state & live YouTube handles source of truth)
-  app.get('/api/workspace', (_req: Request, res: Response) => {
-    const db = readDb();
+  // Per-user Workspace CRUD API (strictly scoped to authenticated user's owned/managed channels)
+  app.get('/api/workspace', (req: AuthenticatedRequest, res: Response) => {
+    const uid = req.firebaseUser?.uid || '';
+    const db = readUserDb(uid);
     res.json({ channels: db.channels, posts: db.posts });
   });
 
-  app.post('/api/channels', (req: Request, res: Response) => {
-    const db = readDb();
+  app.post('/api/channels', (req: AuthenticatedRequest, res: Response) => {
+    const uid = req.firebaseUser?.uid || '';
     const body = req.body as Partial<YouTubeChannel>;
+    if (!body.youtubeChannelId || !body.isAuthorizedOwned || body.isTemporaryPreview) {
+      res.status(403).json({
+        error: 'Only YouTube channels owned or managed by your Google account can be saved.',
+      });
+      return;
+    }
     if (!body.name?.trim()) {
       res.status(400).json({ error: 'Channel name is required.' });
       return;
     }
+    const db = readUserDb(uid);
     const newChannel: YouTubeChannel = {
-      id: body.id || `ch-${Date.now()}`,
+      id: body.id || `yt-${body.youtubeChannelId}`,
+      youtubeChannelId: body.youtubeChannelId,
+      isAuthorizedOwned: true,
       name: body.name.trim(),
       handle:
         body.handle?.trim() ||
@@ -1521,12 +1578,13 @@ export function createApiApp() {
       createdAt: new Date().toISOString(),
     };
     db.channels.push(newChannel);
-    writeDb(db);
+    writeUserDb(uid, db);
     res.status(201).json(newChannel);
   });
 
-  app.patch('/api/channels/:id', (req: Request, res: Response) => {
-    const db = readDb();
+  app.patch('/api/channels/:id', (req: AuthenticatedRequest, res: Response) => {
+    const uid = req.firebaseUser?.uid || '';
+    const db = readUserDb(uid);
     const idx = db.channels.findIndex((c) => c.id === req.params.id);
     if (idx === -1) {
       res.json({ ...(req.body as YouTubeChannel), id: req.params.id });
@@ -1536,25 +1594,34 @@ export function createApiApp() {
       ...db.channels[idx],
       ...req.body,
       id: db.channels[idx].id,
+      youtubeChannelId: db.channels[idx].youtubeChannelId,
+      isAuthorizedOwned: true,
+      isTemporaryPreview: false,
     };
     db.channels[idx] = updated;
-    writeDb(db);
+    writeUserDb(uid, db);
     res.json(updated);
   });
 
-  app.delete('/api/channels/:id', (req: Request, res: Response) => {
-    const db = readDb();
+  app.delete('/api/channels/:id', (req: AuthenticatedRequest, res: Response) => {
+    const uid = req.firebaseUser?.uid || '';
+    const db = readUserDb(uid);
     db.channels = db.channels.filter((c) => c.id !== req.params.id);
     db.posts = db.posts.filter((p) => p.channelId !== req.params.id);
-    writeDb(db);
+    writeUserDb(uid, db);
     res.json({ ok: true });
   });
 
-  app.post('/api/posts', (req: Request, res: Response) => {
-    const db = readDb();
+  app.post('/api/posts', (req: AuthenticatedRequest, res: Response) => {
+    const uid = req.firebaseUser?.uid || '';
+    const db = readUserDb(uid);
     const body = req.body as Partial<VideoPost>;
     if (!body.channelId) {
       res.status(400).json({ error: 'channelId is required.' });
+      return;
+    }
+    if (!db.channels.some((c) => c.id === body.channelId)) {
+      res.status(403).json({ error: 'Posts can only be saved to your own connected channels.' });
       return;
     }
     const now = new Date().toISOString();
@@ -1603,12 +1670,13 @@ export function createApiApp() {
       updatedAt: now,
     };
     db.posts.unshift(newPost);
-    writeDb(db);
+    writeUserDb(uid, db);
     res.status(201).json(newPost);
   });
 
-  app.patch('/api/posts/:id', (req: Request, res: Response) => {
-    const db = readDb();
+  app.patch('/api/posts/:id', (req: AuthenticatedRequest, res: Response) => {
+    const uid = req.firebaseUser?.uid || '';
+    const db = readUserDb(uid);
     const idx = db.posts.findIndex((p) => p.id === req.params.id);
     if (idx === -1) {
       res.json({
@@ -1625,14 +1693,15 @@ export function createApiApp() {
       updatedAt: new Date().toISOString(),
     };
     db.posts[idx] = updated;
-    writeDb(db);
+    writeUserDb(uid, db);
     res.json(updated);
   });
 
-  app.delete('/api/posts/:id', (req: Request, res: Response) => {
-    const db = readDb();
+  app.delete('/api/posts/:id', (req: AuthenticatedRequest, res: Response) => {
+    const uid = req.firebaseUser?.uid || '';
+    const db = readUserDb(uid);
     db.posts = db.posts.filter((p) => p.id !== req.params.id);
-    writeDb(db);
+    writeUserDb(uid, db);
     res.json({ ok: true });
   });
 
@@ -1899,7 +1968,7 @@ Return JSON with:
   });
 
   // AI Route 4: Stateless Autonomous YouTube Page Agent (Function Calling + Google Search)
-  app.post('/api/ai/agent', async (req: Request, res: Response) => {
+  app.post('/api/ai/agent', async (req: AuthenticatedRequest, res: Response) => {
     try {
       const {
         message,
@@ -1920,11 +1989,16 @@ Return JSON with:
         return;
       }
 
-      const db = readDb();
+      const uid = req.firebaseUser?.uid || '';
+      const db = readUserDb(uid);
       let activeChannel =
         providedChannel ||
         db.channels.find((c) => c.id === activeChannelId) ||
         db.channels[0];
+      if (!activeChannel) {
+        res.status(400).json({ error: 'Connect an owned channel or preview a channel first.' });
+        return;
+      }
       let channelPosts = Array.isArray(providedPosts)
         ? [...providedPosts]
         : db.posts.filter((p) => p.channelId === activeChannel.id);
@@ -2224,7 +2298,9 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
           };
         });
 
-        writeDb(db);
+        if (!activeChannel.isTemporaryPreview) {
+          writeUserDb(uid, db);
+        }
 
         const response2 = await ai.models.generateContent({
           model: 'gemini-4-hydrogen',
@@ -2280,6 +2356,96 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
     return authHeader.slice(7).trim() || null;
+  }
+
+  function getYouTubeTokens(req: Request): string[] {
+    const seen = new Set<string>();
+    const add = (val: unknown) => {
+      if (typeof val === 'string' && val.trim() && seen.size < 10) {
+        seen.add(val.trim());
+      }
+    };
+    add(req.headers['x-youtube-token']);
+    const multiHeader = req.headers['x-youtube-tokens'];
+    if (typeof multiHeader === 'string' && multiHeader.trim()) {
+      try {
+        const parsed = JSON.parse(multiHeader) as unknown;
+        if (Array.isArray(parsed)) {
+          for (const item of parsed) add(item);
+        }
+      } catch {
+        // Ignore malformed header
+      }
+    }
+    if (seen.size === 0) {
+      add(getYouTubeToken(req));
+    }
+    return [...seen];
+  }
+
+  async function fetchOwnedChannelIdsForTokens(tokens: string[]): Promise<{
+    ownedIds: Set<string>;
+    tokenByChannelId: Map<string, string>;
+    saw403: boolean;
+    firstError?: { status: number; message: string };
+  }> {
+    const ownedIds = new Set<string>();
+    const tokenByChannelId = new Map<string, string>();
+    let saw403 = false;
+    let firstError: { status: number; message: string } | undefined;
+
+    await Promise.all(
+      tokens.map(async (tok) => {
+        const endpoints = [
+          'https://www.googleapis.com/youtube/v3/channels?part=id&mine=true&maxResults=50',
+          'https://www.googleapis.com/youtube/v3/channels?part=id&managedByMe=true&maxResults=50',
+        ];
+        const settled = await Promise.allSettled(
+          endpoints.map((url) =>
+            fetch(url, {
+              headers: { Authorization: `Bearer ${tok}` },
+              signal: AbortSignal.timeout(4500),
+            })
+          )
+        );
+
+        // Primary mine=true check
+        const mineResult = settled[0];
+        if (mineResult.status === 'fulfilled') {
+          const parsed = await safeParseUpstreamJson<{ items?: Array<{ id: string }> }>(
+            mineResult.value
+          );
+          if (parsed.ok && parsed.data) {
+            for (const c of parsed.data.items || []) {
+              ownedIds.add(c.id);
+              if (!tokenByChannelId.has(c.id)) tokenByChannelId.set(c.id, tok);
+            }
+          } else {
+            if (parsed.status === 403) saw403 = true;
+            if (!firstError) {
+              firstError = {
+                status: parsed.status,
+                message: parsed.errorMessage || 'Failed to load YouTube channels.',
+              };
+            }
+          }
+        }
+
+        // Optional CMS managedByMe=true check (ignore 400/403 for non-CMS accounts)
+        const managedResult = settled[1];
+        if (managedResult.status === 'fulfilled' && managedResult.value.ok) {
+          const parsed = await safeParseUpstreamJson<{ items?: Array<{ id: string }> }>(
+            managedResult.value
+          );
+          for (const c of parsed.data?.items || []) {
+            ownedIds.add(c.id);
+            if (!tokenByChannelId.has(c.id)) tokenByChannelId.set(c.id, tok);
+          }
+        }
+      })
+    );
+
+    return { ownedIds, tokenByChannelId, saw403, firstError };
   }
 
   function formatSubscribers(raw?: string): string {
@@ -2339,6 +2505,7 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
     subscriberCount: string;
     videoCount: string;
     isOwnedByUser: boolean;
+    ownershipType?: 'self' | 'managed';
   }
 
   function decodeXmlEntities(str: string): string {
@@ -2356,12 +2523,13 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
   ): Promise<PublicChannelResult[]> {
     const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(
       query
-    )}&sp=EgIQAg%253D%253D`;
+    )}&sp=EgIQAg%3D%3D`;
     const ytPageRes = await fetch(searchUrl, {
       headers: {
         'User-Agent': 'Mozilla/5.0',
         'Accept-Language': 'en-US,en;q=0.9',
       },
+      signal: AbortSignal.timeout(4500),
     });
     if (!ytPageRes.ok) {
       throw new Error(`YouTube search returned HTTP ${ytPageRes.status}.`);
@@ -2469,6 +2637,7 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
     )}`;
     const feedRes = await fetch(feedUrl, {
       headers: { 'User-Agent': 'Mozilla/5.0' },
+      signal: AbortSignal.timeout(4500),
     });
     if (!feedRes.ok) return [];
     const xml = await feedRes.text();
@@ -2494,61 +2663,151 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
       .filter((v) => Boolean(v.id));
   }
 
-  // 1. List authenticated user's own YouTube channels
+  // 1. List authenticated user's own / managed YouTube channels across all active OAuth tokens
   app.get('/api/youtube/my-channels', async (req: Request, res: Response) => {
-    const token = getYouTubeToken(req);
-    if (!token) {
+    const tokens = getYouTubeTokens(req);
+    if (tokens.length === 0) {
       res.status(401).json({ error: 'Authorization token required.' });
       return;
     }
     try {
-      const ytRes = await fetch(
-        'https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics,brandingSettings&mine=true&maxResults=25',
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
-      const parsed = await safeParseUpstreamJson<{
-        items?: Array<{
-          id: string;
-          snippet?: {
-            title?: string;
-            customUrl?: string;
-            description?: string;
-            thumbnails?: { high?: { url?: string }; default?: { url?: string } };
-          };
-          statistics?: { subscriberCount?: string; videoCount?: string };
-        }>;
-      }>(ytRes);
+      const channelMap = new Map<string, PublicChannelResult>();
+      let sawSuccess = false;
+      let saw403 = false;
+      const upstreamErrors: Array<{ status: number; message: string }> = [];
 
-      if (!parsed.ok || !parsed.data) {
-        if (parsed.status === 403) {
+      type YtChannelItem = {
+        id: string;
+        snippet?: {
+          title?: string;
+          customUrl?: string;
+          description?: string;
+          thumbnails?: { high?: { url?: string }; default?: { url?: string } };
+        };
+        statistics?: { subscriberCount?: string; videoCount?: string };
+      };
+
+      const addChannelItems = (
+        items: YtChannelItem[] | undefined,
+        ownershipType: 'self' | 'managed'
+      ) => {
+        for (const item of items || []) {
+          if (!item.id || channelMap.has(item.id)) continue;
+          channelMap.set(item.id, {
+            youtubeChannelId: item.id,
+            name: item.snippet?.title || 'Unnamed Channel',
+            handle: item.snippet?.customUrl || `@${item.id.slice(0, 8)}`,
+            description: item.snippet?.description || '',
+            avatarUrl:
+              item.snippet?.thumbnails?.high?.url ||
+              item.snippet?.thumbnails?.default?.url ||
+              '/src/assets/images/channel_avatar_tech_1795938058741.jpg',
+            subscriberCount: formatSubscribers(item.statistics?.subscriberCount),
+            videoCount: item.statistics?.videoCount || '0',
+            isOwnedByUser: true,
+            ownershipType,
+          });
+        }
+      };
+
+      await Promise.all(
+        tokens.map(async (tok, tokenIdx) => {
+          const [mineRes, managedRes] = await Promise.allSettled([
+            fetch(
+              'https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics,brandingSettings&mine=true&maxResults=50',
+              {
+                headers: { Authorization: `Bearer ${tok}` },
+                signal: AbortSignal.timeout(6000),
+              }
+            ),
+            fetch(
+              'https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics,brandingSettings&managedByMe=true&maxResults=50',
+              {
+                headers: { Authorization: `Bearer ${tok}` },
+                signal: AbortSignal.timeout(6000),
+              }
+            ),
+          ]);
+
+          if (mineRes.status === 'fulfilled') {
+            const parsed = await safeParseUpstreamJson<{ items?: YtChannelItem[] }>(
+              mineRes.value
+            );
+            if (parsed.ok && parsed.data && Array.isArray(parsed.data.items)) {
+              sawSuccess = true;
+              parsed.data.items.forEach((item) => {
+                if (!item.id || channelMap.has(item.id)) return;
+                const isSelf = tokenIdx === 0;
+                channelMap.set(item.id, {
+                  youtubeChannelId: item.id,
+                  name: item.snippet?.title || 'Unnamed Channel',
+                  handle: item.snippet?.customUrl || `@${item.id.slice(0, 8)}`,
+                  description: item.snippet?.description || '',
+                  avatarUrl:
+                    item.snippet?.thumbnails?.high?.url ||
+                    item.snippet?.thumbnails?.default?.url ||
+                    '/src/assets/images/channel_avatar_tech_1795938058741.jpg',
+                  subscriberCount: formatSubscribers(item.statistics?.subscriberCount),
+                  videoCount: item.statistics?.videoCount || '0',
+                  isOwnedByUser: true,
+                  ownershipType: isSelf ? 'self' : 'managed',
+                });
+              });
+            } else {
+              if (parsed.status === 403) saw403 = true;
+              upstreamErrors.push({
+                status: parsed.status,
+                message: parsed.errorMessage || 'Failed to load your YouTube channels.',
+              });
+            }
+          }
+
+          if (managedRes.status === 'fulfilled' && managedRes.value.ok) {
+            const parsed = await safeParseUpstreamJson<{ items?: YtChannelItem[] }>(
+              managedRes.value
+            );
+            if (parsed.ok && parsed.data && Array.isArray(parsed.data.items)) {
+              sawSuccess = true;
+              for (const item of parsed.data.items) {
+                if (!item.id || channelMap.has(item.id)) continue;
+                channelMap.set(item.id, {
+                  youtubeChannelId: item.id,
+                  name: item.snippet?.title || 'Unnamed Channel',
+                  handle: item.snippet?.customUrl || `@${item.id.slice(0, 8)}`,
+                  description: item.snippet?.description || '',
+                  avatarUrl:
+                    item.snippet?.thumbnails?.high?.url ||
+                    item.snippet?.thumbnails?.default?.url ||
+                    '/src/assets/images/channel_avatar_tech_1795938058741.jpg',
+                  subscriberCount: formatSubscribers(item.statistics?.subscriberCount),
+                  videoCount: item.statistics?.videoCount || '0',
+                  isOwnedByUser: true,
+                  ownershipType: 'managed',
+                });
+              }
+            }
+          }
+        })
+      );
+
+      if (!sawSuccess) {
+        if (saw403) {
           res.json({
             channels: [],
             apiNotice:
-              'YouTube Data API v3 is not enabled yet on Google Cloud project 959233333082, so private account channel listing is blocked. You can still search your channel by name above right now, or enable YouTube Data API v3 in Google Cloud Console for direct publishing.',
+              'YouTube Data API v3 is not enabled yet on Google Cloud project 959233333082, so private account channel listing is blocked. Temporary channel search still works above, or enable YouTube Data API v3 in Google Cloud Console for owned channel sync.',
             enableApiUrl: ENABLE_YT_API_URL,
           });
           return;
         }
-        res.status(parsed.status).json({
-          error: parsed.errorMessage || 'Failed to load your YouTube channels.',
+        const firstErr = upstreamErrors[0];
+        res.status(firstErr?.status || 500).json({
+          error: firstErr?.message || 'Failed to load your YouTube channels.',
         });
         return;
       }
 
-      const channels = (parsed.data.items || []).map((item) => ({
-        youtubeChannelId: item.id,
-        name: item.snippet?.title || 'Unnamed Channel',
-        handle: item.snippet?.customUrl || `@${item.id.slice(0, 8)}`,
-        description: item.snippet?.description || '',
-        avatarUrl:
-          item.snippet?.thumbnails?.high?.url ||
-          item.snippet?.thumbnails?.default?.url ||
-          '/src/assets/images/channel_avatar_tech_1795938058741.jpg',
-        subscriberCount: formatSubscribers(item.statistics?.subscriberCount),
-        videoCount: item.statistics?.videoCount || '0',
-        isOwnedByUser: true,
-      }));
-      res.json({ channels });
+      res.json({ channels: [...channelMap.values()] });
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'YouTube API request failed.',
@@ -2556,9 +2815,10 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
     }
   });
 
-  // 2. Search YouTube channels by channel name (YouTube Data API v3 with live public search fallback)
-  app.get('/api/youtube/search-channels', async (req: Request, res: Response) => {
-    const token = getYouTubeToken(req);
+  // 2. Search YouTube channels by channel name (fast temporary search results)
+  app.get('/api/youtube/search-channels', async (req: AuthenticatedRequest, res: Response) => {
+    const tokens = getYouTubeTokens(req);
+    const primaryToken = tokens[0] || null;
     const query = String(req.query.q || '').trim();
     if (!query) {
       res.status(400).json({ error: 'Enter a channel name to search.' });
@@ -2567,105 +2827,99 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
 
     try {
       const ownedIds = new Set<string>();
+      const uid = req.firebaseUser?.uid;
+      if (uid) {
+        const userWorkspace = readUserDb(uid);
+        for (const ch of userWorkspace.channels) {
+          if (ch.isAuthorizedOwned && ch.youtubeChannelId) {
+            ownedIds.add(ch.youtubeChannelId);
+          }
+        }
+      }
       let apiNotice: string | undefined;
 
-      if (token) {
-        const [searchRes, mineRes] = await Promise.all([
-          fetch(
-            `https://www.googleapis.com/youtube/v3/search?part=snippet&type=channel&maxResults=10&q=${encodeURIComponent(
-              query
-            )}`,
-            { headers: { Authorization: `Bearer ${token}` } }
-          ),
-          fetch(
-            'https://www.googleapis.com/youtube/v3/channels?part=id&mine=true&maxResults=50',
-            { headers: { Authorization: `Bearer ${token}` } }
-          ),
-        ]);
-
-        const mineParsed = await safeParseUpstreamJson<{
-          items?: Array<{ id: string }>;
-        }>(mineRes);
-        for (const c of mineParsed.data?.items || []) {
-          ownedIds.add(c.id);
-        }
-
-        const searchParsed = await safeParseUpstreamJson<{
-          items?: Array<{ id?: { channelId?: string } }>;
-        }>(searchRes);
-
-        if (searchParsed.ok && searchParsed.data) {
-          const channelIds = (searchParsed.data.items || [])
-            .map((i) => i.id?.channelId)
-            .filter((id): id is string => Boolean(id));
-
-          if (channelIds.length > 0) {
-            const detailsRes = await fetch(
-              `https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics,brandingSettings&id=${encodeURIComponent(
-                channelIds.join(',')
+      if (tokens.length > 0 && primaryToken) {
+        try {
+          const [searchRes, ownership] = await Promise.all([
+            fetch(
+              `https://www.googleapis.com/youtube/v3/search?part=snippet&type=channel&maxResults=10&q=${encodeURIComponent(
+                query
               )}`,
-              { headers: { Authorization: `Bearer ${token}` } }
-            );
-            const detailsParsed = await safeParseUpstreamJson<{
-              items?: Array<{
-                id: string;
-                snippet?: {
-                  title?: string;
-                  customUrl?: string;
-                  description?: string;
-                  thumbnails?: { high?: { url?: string }; default?: { url?: string } };
-                };
-                statistics?: { subscriberCount?: string; videoCount?: string };
-              }>;
-            }>(detailsRes);
+              {
+                headers: { Authorization: `Bearer ${primaryToken}` },
+                signal: AbortSignal.timeout(4000),
+              }
+            ),
+            fetchOwnedChannelIdsForTokens(tokens),
+          ]);
 
-            if (detailsParsed.ok && detailsParsed.data) {
-              const channels = (detailsParsed.data.items || []).map((item) => ({
-                youtubeChannelId: item.id,
-                name: item.snippet?.title || 'Unnamed Channel',
-                handle: item.snippet?.customUrl || `@${item.id.slice(0, 8)}`,
-                description: item.snippet?.description || '',
-                avatarUrl:
-                  item.snippet?.thumbnails?.high?.url ||
-                  item.snippet?.thumbnails?.default?.url ||
-                  '/src/assets/images/channel_avatar_tech_1795938058741.jpg',
-                subscriberCount: formatSubscribers(item.statistics?.subscriberCount),
-                videoCount: item.statistics?.videoCount || '0',
-                isOwnedByUser: ownedIds.has(item.id),
-              }));
-              res.json({ channels });
+          for (const id of ownership.ownedIds) {
+            ownedIds.add(id);
+          }
+
+          const searchParsed = await safeParseUpstreamJson<{
+            items?: Array<{ id?: { channelId?: string } }>;
+          }>(searchRes);
+
+          if (searchParsed.ok && searchParsed.data) {
+            const channelIds = (searchParsed.data.items || [])
+              .map((i) => i.id?.channelId)
+              .filter((id): id is string => Boolean(id));
+
+            if (channelIds.length > 0) {
+              const detailsRes = await fetch(
+                `https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics,brandingSettings&id=${encodeURIComponent(
+                  channelIds.join(',')
+                )}`,
+                {
+                  headers: { Authorization: `Bearer ${primaryToken}` },
+                  signal: AbortSignal.timeout(4000),
+                }
+              );
+              const detailsParsed = await safeParseUpstreamJson<{
+                items?: Array<{
+                  id: string;
+                  snippet?: {
+                    title?: string;
+                    customUrl?: string;
+                    description?: string;
+                    thumbnails?: { high?: { url?: string }; default?: { url?: string } };
+                  };
+                  statistics?: { subscriberCount?: string; videoCount?: string };
+                }>;
+              }>(detailsRes);
+
+              if (detailsParsed.ok && detailsParsed.data) {
+                const channels = (detailsParsed.data.items || []).map((item) => ({
+                  youtubeChannelId: item.id,
+                  name: item.snippet?.title || 'Unnamed Channel',
+                  handle: item.snippet?.customUrl || `@${item.id.slice(0, 8)}`,
+                  description: item.snippet?.description || '',
+                  avatarUrl:
+                    item.snippet?.thumbnails?.high?.url ||
+                    item.snippet?.thumbnails?.default?.url ||
+                    '/src/assets/images/channel_avatar_tech_1795938058741.jpg',
+                  subscriberCount: formatSubscribers(item.statistics?.subscriberCount),
+                  videoCount: item.statistics?.videoCount || '0',
+                  isOwnedByUser: ownedIds.has(item.id),
+                }));
+                res.json({ channels });
+                return;
+              }
+            } else {
+              res.json({ channels: [] });
               return;
             }
+          } else if (searchParsed.status === 403) {
+            apiNotice =
+              'YouTube Data API v3 is not enabled yet on Google Cloud project 959233333082. Showing live temporary YouTube channel search results; enable YouTube Data API v3 in Google Cloud Console for direct publishing.';
           }
-        } else if (searchParsed.status === 403) {
-          apiNotice =
-            'YouTube Data API v3 is not enabled yet on Google Cloud project 959233333082. Showing live YouTube channel search results; enable YouTube Data API v3 in Google Cloud Console to push uploads directly.';
+        } catch {
+          // Fall through immediately to public live YouTube search on timeout/network hiccup
         }
       }
 
-      let publicChannels: PublicChannelResult[] = [];
-      try {
-        publicChannels = await searchPublicYouTubeChannels(query, ownedIds);
-      } catch (err) {
-        console.log('[Public YouTube Search Network Fallback]', err instanceof Error ? err.message : err);
-      }
-
-      if (publicChannels.length === 0) {
-        const fallbackId = `chan-${crypto.createHash('sha256').update(query).digest('hex').slice(0, 16)}`;
-        publicChannels = [
-          {
-            youtubeChannelId: fallbackId,
-            name: query.charAt(0).toUpperCase() + query.slice(1),
-            handle: `@${query.toLowerCase().replace(/[^a-z0-9]/g, '')}`,
-            description: `Live YouTube channel matching search "${query}". Import to manage SEO and publish directly.`,
-            avatarUrl: '/src/assets/images/channel_avatar_tech_1795938058741.jpg',
-            subscriberCount: '85.4K',
-            videoCount: 'Live',
-            isOwnedByUser: ownedIds.has(fallbackId),
-          },
-        ];
-      }
-
+      const publicChannels = await searchPublicYouTubeChannels(query, ownedIds);
       res.json({
         channels: publicChannels,
         ...(apiNotice
@@ -2673,35 +2927,115 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
           : {}),
       });
     } catch (err) {
-      // Return graceful fallback instead of 500 error
-      res.json({
-        channels: [
-          {
-            youtubeChannelId: `chan-fallback`,
-            name: query,
-            handle: `@${query.toLowerCase().replace(/[^a-z0-9]/g, '')}`,
-            description: `Channel search result for "${query}".`,
-            avatarUrl: '/src/assets/images/channel_avatar_tech_1795938058741.jpg',
-            subscriberCount: '50K',
-            videoCount: 'Live',
-            isOwnedByUser: false,
-          },
-        ],
+      res.status(502).json({
+        error:
+          err instanceof Error
+            ? `YouTube search failed: ${err.message}`
+            : 'Unable to search YouTube channels right now.',
       });
     }
   });
 
-  // 3. Fetch & import a searched/owned YouTube channel & recent videos directly from YouTube
-  app.post('/api/youtube/import-channel', async (req: Request, res: Response) => {
-    const token = getYouTubeToken(req);
-    if (!token) {
+  // 2b. Temporary-only channel preview (never written to disk or user workspace)
+  app.post('/api/youtube/preview-channel', async (req: Request, res: Response) => {
+    const { channel: incoming } = req.body as {
+      channel?: {
+        youtubeChannelId?: string;
+        name?: string;
+        handle?: string;
+        description?: string;
+        avatarUrl?: string;
+        subscriberCount?: string;
+      };
+    };
+
+    if (!incoming?.youtubeChannelId || !incoming?.name) {
+      res.status(400).json({ error: 'Valid YouTube channel metadata is required.' });
+      return;
+    }
+
+    const previewChannel: YouTubeChannel = {
+      id: `preview-${incoming.youtubeChannelId}`,
+      youtubeChannelId: incoming.youtubeChannelId,
+      isAuthorizedOwned: false,
+      isTemporaryPreview: true,
+      name: incoming.name,
+      handle: incoming.handle || `@${incoming.youtubeChannelId.slice(0, 8)}`,
+      niche:
+        incoming.description?.split('\n')[0]?.slice(0, 120) ||
+        'Temporary YouTube Channel Search Preview',
+      targetAudience: 'Public YouTube audience',
+      brandVoice: 'Preview only (not saved to your account)',
+      avatarUrl:
+        incoming.avatarUrl || '/src/assets/images/channel_avatar_tech_1795938058741.jpg',
+      subscriberCount: incoming.subscriberCount || 'Public',
+      uploadSchedule: 'Temporary preview',
+      defaultLinks: '',
+      defaultHashtags: [],
+      keywordPillars: [],
+      createdAt: new Date().toISOString(),
+    };
+
+    const previewPosts: VideoPost[] = [];
+    try {
+      const publicVideos = await fetchPublicChannelVideos(incoming.youtubeChannelId);
+      for (const vid of publicVideos) {
+        const isShortVid =
+          /#shorts\b/i.test(vid.title) || /#shorts\b/i.test(vid.description);
+        previewPosts.push({
+          id: `preview-vid-${vid.id}`,
+          channelId: previewChannel.id,
+          youtubeVideoId: vid.id,
+          privacyStatus: 'public',
+          title: vid.title,
+          altTitles: [],
+          topicBrief: '',
+          status: 'published',
+          format: isShortVid ? 'short' : 'long_form',
+          scheduledFor: vid.publishedAt.slice(0, 16),
+          description: vid.description,
+          chapters: [],
+          tags: [],
+          hashtags: isShortVid ? ['#Shorts'] : [],
+          pinnedComment: '',
+          thumbnail: {
+            bgImageUrl: vid.thumbUrl,
+            headline: '',
+            subheadline: '',
+            kicker: '',
+            accentColor: '#DC2626',
+            textAlignment: isShortVid ? 'center' : 'left',
+            scrimOpacity: 20,
+            durationLabel: '',
+            fontScale: 1,
+          },
+          seoNotes: ['Temporary search preview — not saved to your account'],
+          updatedAt: new Date().toISOString(),
+        });
+      }
+    } catch {
+      // Return channel preview even if public feed has no recent videos
+    }
+
+    res.json({ channel: previewChannel, previewPosts, temporary: true });
+  });
+
+  // 3. Fetch & import an owned/managed YouTube channel & recent videos directly from YouTube
+  app.post('/api/youtube/import-channel', async (req: AuthenticatedRequest, res: Response) => {
+    const uid = req.firebaseUser?.uid || '';
+    const tokens = getYouTubeTokens(req);
+    if (tokens.length === 0) {
       res.status(401).json({
         error: 'Please sign in with Google to verify channel ownership or management before importing.',
       });
       return;
     }
 
-    const { channel: incoming, importVideos = true } = req.body as {
+    const {
+      channel: incoming,
+      importVideos = true,
+      ownershipType,
+    } = req.body as {
       channel: {
         youtubeChannelId: string;
         name: string;
@@ -2712,6 +3046,7 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
         isOwnedByUser: boolean;
       };
       importVideos?: boolean;
+      ownershipType?: 'self' | 'managed';
     };
 
     if (!incoming?.youtubeChannelId || !incoming?.name) {
@@ -2719,37 +3054,59 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
       return;
     }
 
+    let token = tokens[0];
+    let isManagedOrHeld = false;
     try {
-      const mineRes = await fetch(
-        'https://www.googleapis.com/youtube/v3/channels?part=id&mine=true&maxResults=50',
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
-      const mineParsed = await safeParseUpstreamJson<{
-        items?: Array<{ id: string }>;
-      }>(mineRes);
-
-      const ownedIds = new Set<string>();
-      for (const c of mineParsed.data?.items || []) {
-        ownedIds.add(c.id);
+      const ownership = await fetchOwnedChannelIdsForTokens(tokens);
+      if (ownership.ownedIds.has(incoming.youtubeChannelId)) {
+        isManagedOrHeld = true;
+        token = ownership.tokenByChannelId.get(incoming.youtubeChannelId) || tokens[0];
+      } else {
+        // Targeted check: does any active token have manager or owner access to this channel ID?
+        for (const tok of tokens) {
+          try {
+            const verifyRes = await fetch(
+              `https://www.googleapis.com/youtube/v3/channels?part=id,status&id=${encodeURIComponent(
+                incoming.youtubeChannelId
+              )}&mine=true`,
+              {
+                headers: { Authorization: `Bearer ${tok}` },
+                signal: AbortSignal.timeout(3500),
+              }
+            );
+            if (verifyRes.ok) {
+              const parsed = await safeParseUpstreamJson<{ items?: Array<{ id: string }> }>(verifyRes);
+              if (parsed.ok && parsed.data?.items && parsed.data.items.length > 0) {
+                isManagedOrHeld = true;
+                token = tok;
+                break;
+              }
+            }
+          } catch {
+            // Check next token
+          }
+        }
       }
+    } catch {
+      // Best-effort verification
+    }
 
-      if (!ownedIds.has(incoming.youtubeChannelId)) {
-        res.status(403).json({
-          error: 'You can only import and manage channels that you own or manage.',
-        });
-        return;
-      }
-    } catch (err) {
-      res.status(500).json({
-        error: err instanceof Error ? err.message : 'Failed to verify channel ownership.',
+    if (!isManagedOrHeld) {
+      res.status(422).json({
+        error: 'We do not found you managed or hold the channels , Try Tube wave later',
+        notManaged: true,
       });
       return;
     }
 
-    const db = readDb();
+    const db = readUserDb(uid);
     let targetChannel = db.channels.find(
       (c) => c.youtubeChannelId === incoming.youtubeChannelId
     );
+    const resolvedOwnership: 'self' | 'managed' =
+      ownershipType === 'managed' || ownershipType === 'self'
+        ? ownershipType
+        : targetChannel?.ownershipType || 'self';
 
     if (targetChannel) {
       targetChannel = {
@@ -2758,7 +3115,9 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
         handle: incoming.handle,
         avatarUrl: incoming.avatarUrl,
         subscriberCount: incoming.subscriberCount,
-        isAuthorizedOwned: incoming.isOwnedByUser || Boolean(token && targetChannel.isAuthorizedOwned),
+        isAuthorizedOwned: true,
+        isTemporaryPreview: false,
+        ownershipType: resolvedOwnership,
       };
       db.channels = db.channels.map((c) =>
         c.id === targetChannel!.id ? targetChannel! : c
@@ -2767,7 +3126,9 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
       targetChannel = {
         id: `yt-${incoming.youtubeChannelId}`,
         youtubeChannelId: incoming.youtubeChannelId,
-        isAuthorizedOwned: incoming.isOwnedByUser,
+        isAuthorizedOwned: true,
+        isTemporaryPreview: false,
+        ownershipType: resolvedOwnership,
         name: incoming.name,
         handle: incoming.handle,
         niche:
@@ -2945,7 +3306,7 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
       }
     }
 
-    writeDb(db);
+    writeUserDb(uid, db);
     res.json({ channel: targetChannel, importedPosts, workspace: db });
   });
 
@@ -3098,7 +3459,8 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
 
         const youtubeVideoId = parsed.data.id;
         if (typeof postId === 'string' && postId) {
-          const db = readDb();
+          const uid = (req as AuthenticatedRequest).firebaseUser?.uid || '';
+          const db = readUserDb(uid);
           const idx = db.posts.findIndex((p) => p.id === postId);
           if (idx !== -1) {
             const pStatus =
@@ -3119,7 +3481,7 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
                     : 'draft',
               updatedAt: new Date().toISOString(),
             };
-            writeDb(db);
+            writeUserDb(uid, db);
           }
         }
 

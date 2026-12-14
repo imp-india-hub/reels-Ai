@@ -1,4 +1,4 @@
-import express from 'express';
+import express, { RequestHandler } from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { createApiApp } from './server-app';
@@ -9,11 +9,28 @@ async function startServer() {
   const app = createApiApp();
 
   if (process.env.NODE_ENV !== 'production') {
-    const vite = await createViteServer({
+    let viteMiddleware: RequestHandler | null = null;
+    const viteReady = createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
+    })
+      .then((vite) => {
+        viteMiddleware = vite.middlewares;
+        return vite;
+      })
+      .catch((err) => {
+        console.error('Failed to initialize Vite dev middleware:', err);
+        process.exit(1);
+      });
+
+    app.use((req, res, next) => {
+      if (viteMiddleware) {
+        return viteMiddleware(req, res, next);
+      }
+      void viteReady
+        .then((vite) => vite.middlewares(req, res, next))
+        .catch(next);
     });
-    app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
@@ -27,4 +44,7 @@ async function startServer() {
   });
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error('Failed to start TubeWave Studio server:', err);
+  process.exit(1);
+});
