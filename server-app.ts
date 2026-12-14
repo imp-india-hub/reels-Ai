@@ -500,16 +500,23 @@ async function sendEnquiryNotificationEmail(enquiry: StoredEnquiry): Promise<boo
       const smtpHost = stripHeaderNewlines(process.env.SMTP_HOST?.trim() || 'smtp.gmail.com');
       const parsedPort = Number(process.env.SMTP_PORT?.trim() || '465');
       const smtpPort = Number.isFinite(parsedPort) && parsedPort > 0 && parsedPort <= 65535 ? parsedPort : 465;
-      const fromAddress = stripHeaderNewlines(
-        process.env.CONTACT_FROM_EMAIL?.trim() || `TubeWave Studio <${smtpUser}>`
-      );
+      const rawFrom = process.env.CONTACT_FROM_EMAIL?.trim() || '';
+      const cleanSmtpUser = stripHeaderNewlines(smtpUser).replace(/[<>]/g, '');
+      const smtpUserDomain = cleanSmtpUser.split('@')[1]?.toLowerCase() || '';
+      const rawFromEmailMatch = rawFrom.match(/<([^>]+)>/)?.[1] || rawFrom;
+      const rawFromDomain = rawFromEmailMatch.split('@')[1]?.trim().toLowerCase() || '';
+      const alignedFrom =
+        rawFrom && rawFromDomain && rawFromDomain === smtpUserDomain
+          ? stripHeaderNewlines(rawFrom)
+          : `TubeWave Studio <${cleanSmtpUser}>`;
+
       await sendViaNativeSmtp({
         host: smtpHost,
         port: smtpPort,
         user: stripHeaderNewlines(smtpUser),
         pass: smtpPass,
-        fromHeader: fromAddress,
-        envelopeFrom: stripHeaderNewlines(smtpUser).replace(/[<>]/g, ''),
+        fromHeader: alignedFrom,
+        envelopeFrom: cleanSmtpUser,
         to: targetEmail,
         replyTo: safeReplyTo,
         subject,
@@ -562,6 +569,10 @@ async function sendViaNativeSmtp(opts: {
 
   const useImplicitTls = opts.port === 465;
   const timeoutMs = 10000;
+  const senderDomain =
+    opts.envelopeFrom.split('@')[1]?.replace(/[^a-zA-Z0-9.-]/g, '') || 'gmail.com';
+  const ehloHost =
+    senderDomain && senderDomain !== 'gmail.com' ? senderDomain : 'reels-ai-pink.vercel.app';
 
   let socket: net.Socket | tls.TLSSocket = useImplicitTls
     ? tls.connect({
@@ -657,7 +668,7 @@ async function sendViaNativeSmtp(opts: {
       throw new Error(`SMTP greeting rejected (${greeting.code})`);
     }
 
-    await io.sendCommand('EHLO tubewave.local', [250]);
+    await io.sendCommand(`EHLO ${ehloHost}`, [250]);
 
     if (!useImplicitTls) {
       await io.sendCommand('STARTTLS', [220]);
@@ -678,7 +689,7 @@ async function sendViaNativeSmtp(opts: {
       });
       socket = upgraded;
       io = createReader(socket);
-      await io.sendCommand('EHLO tubewave.local', [250]);
+      await io.sendCommand(`EHLO ${ehloHost}`, [250]);
     }
 
     await io.sendCommand('AUTH LOGIN', [334]);
@@ -690,7 +701,7 @@ async function sendViaNativeSmtp(opts: {
     await io.sendCommand('DATA', [354]);
 
     const boundary = `tp_${crypto.randomBytes(12).toString('hex')}`;
-    const messageId = `<${crypto.randomBytes(12).toString('hex')}@tubewave.local>`;
+    const messageId = `<${crypto.randomBytes(12).toString('hex')}@${senderDomain}>`;
     const mimePayload = [
       `Date: ${new Date().toUTCString()}`,
       `Message-ID: ${messageId}`,
