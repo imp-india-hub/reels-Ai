@@ -1,6 +1,7 @@
 export type VideoStatus = 'draft' | 'scheduled' | 'published';
 export type VideoFormat = 'long_form' | 'short';
 export type ThumbnailAlignment = 'left' | 'bottom' | 'center';
+export type ThumbnailLogoBgStyle = 'none' | 'dark' | 'light';
 export type YouTubePrivacyStatus = 'private' | 'unlisted' | 'public';
 
 export interface ThumbnailConfig {
@@ -13,6 +14,9 @@ export interface ThumbnailConfig {
   scrimOpacity: number;
   durationLabel: string;
   fontScale: number;
+  logoUrl?: string;
+  logoScale?: number;
+  logoBgStyle?: ThumbnailLogoBgStyle;
 }
 
 export interface VideoChapter {
@@ -64,6 +68,9 @@ export interface YouTubeChannel {
   defaultLinks: string;
   defaultHashtags: string[];
   keywordPillars: string[];
+  defaultLogoUrl?: string;
+  defaultLogoScale?: number;
+  defaultLogoBgStyle?: ThumbnailLogoBgStyle;
   createdAt: string;
 }
 

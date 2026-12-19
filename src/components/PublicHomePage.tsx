@@ -1,13 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
+  Calendar,
   Check,
   CheckCircle2,
   ChevronDown,
   Clock,
+  Globe,
   Image as ImageIcon,
   Layers,
-  Lock,
   Mail,
   Phone,
   Play,
@@ -18,7 +19,6 @@ import {
   UploadCloud,
   User,
   Users,
-  Wand2,
   X,
 } from 'lucide-react';
 import {
@@ -219,22 +219,104 @@ const PLANS = [
   },
 ];
 
+type AudienceKey = 'solo' | 'shorts' | 'agency' | 'educators';
+
+const AUDIENCE_SEGMENTS: Array<{
+  key: AudienceKey;
+  shortLabel: string;
+  title: string;
+  audienceTag: string;
+  challenge: string;
+  solution: string;
+  outcomes: string[];
+  recommendedPlan: string;
+}> = [
+  {
+    key: 'solo',
+    shortLabel: 'Solo Creators',
+    title: 'YouTubers & Weekly Vloggers',
+    audienceTag: '1–2 Channels · Long-Form & Shorts',
+    challenge:
+      'Editing takes hours, then upload day stalls writing descriptions, chapters, 500-char tags, and resizing thumbnails.',
+    solution:
+      'Generate ranked titles, timestamped chapters, tags, and a 1280×720 JPEG cover on one screen and upload directly to YouTube.',
+    outcomes: [
+      'AI titles, descriptions & 500-char keyword tags in seconds',
+      'Live Channel SEO Audit refreshes About bio & channel keywords',
+      'Timezone scheduling, auto-playlist & engagement comment ready',
+    ],
+    recommendedPlan: 'Solo Creator Track',
+  },
+  {
+    key: 'shorts',
+    shortLabel: 'Shorts & Faceless',
+    title: 'Daily Shorts & Faceless Channels',
+    audienceTag: 'High-Volume 9:16 Publishing',
+    challenge:
+      'Daily Shorts workflows break when templates drop #Shorts rules, miss peak viewer timezones, or hit vertical thumbnail upload errors.',
+    solution:
+      'Switch to 9:16 mode with fast retention hooks, automatic 9:16 to 16:9 thumbnail fallback, and exact audience timezone presets.',
+    outcomes: [
+      '9:16 vertical mode with auto #Shorts SEO formatting',
+      'Automatic 16:9 JPEG fallback if YouTube rejects vertical covers',
+      'Quick schedule presets (+2h, Tomorrow 6 PM, Next Sat 11 AM)',
+    ],
+    recommendedPlan: 'Growth Channel Track (Shorts & Daily)',
+  },
+  {
+    key: 'agency',
+    shortLabel: 'Agencies & Teams',
+    title: 'YouTube Agencies & Channel Managers',
+    audienceTag: 'Multiple Client & Brand Channels',
+    challenge:
+      'Sharing master Google passwords is risky, and switching client channels leads to mixed sponsor links, wrong voices, or missed playlists.',
+    solution:
+      'Manage Self-Owned and Brand/Managed channels via official Google OAuth with isolated brand voices, default sponsor footers, and team access.',
+    outcomes: [
+      'Editors & managers connect with their own Google accounts',
+      'Separate brand tone, keyword pillars & sponsor links per channel',
+      'Audit and update client channel SEO descriptions & country targeting',
+    ],
+    recommendedPlan: 'Agency / Network Track',
+  },
+  {
+    key: 'educators',
+    shortLabel: 'Educators & Brands',
+    title: 'Coaches, Schools, Podcasters & Businesses',
+    audienceTag: 'Course Creators & B2B Video Teams',
+    challenge:
+      'Great lessons and product demos go unfound in YouTube search because channel keywords, playlists, language tags, and titles are unoptimized.',
+    solution:
+      'Audit your channel profile for search intent, organize uploads straight into course playlists, and schedule launches across global student timezones.',
+    outcomes: [
+      'Auto-add uploaded videos to playlists during publishing',
+      'Set default channel language & country targeting via live SEO audit',
+      'Post pinned-ready CTAs and lead links under every video',
+    ],
+    recommendedPlan: 'Growth Channel Track (Educators & Brands)',
+  },
+];
+
 const FAQS = [
   {
     q: 'Is my YouTube channel safe when I sign in with Google?',
-    a: 'Yes. TubeWave uses official Google OAuth with only two scoped YouTube permissions (youtube and youtube.upload). Your access token stays strictly in browser memory during your active session and is never stored on third-party servers.',
+    a: 'Yes. TubeWave uses official Google OAuth with scoped YouTube permissions (youtube and youtube.upload). Your access token stays strictly in browser memory during your active session and is never stored on third-party servers.',
   },
   {
     q: 'Can I upload both YouTube Shorts (9:16) and long-form (16:9) videos?',
-    a: 'Yes. Both formats are supported natively with format-specific title lengths, #Shorts tagging, chapter blocks, and compressed JPEG thumbnail exports—including automatic 9:16 to 16:9 fallback when YouTube rejects vertical covers.',
+    a: 'Yes. Both formats are supported natively with format-specific title lengths, #Shorts tagging, chapter blocks, timezone scheduling, auto-playlist assignment, and compressed JPEG thumbnail exports—including automatic 9:16 to 16:9 fallback when YouTube rejects vertical covers.',
   },
   {
-    q: 'Can my editor or channel manager publish without my Google password?',
+    q: 'Can TubeWave audit and update my existing YouTube channel SEO?',
+    a: 'Yes. Inside Channel Settings, you can fetch live channel metadata, run an AI SEO audit on your About description, channel keywords, language, and country targeting, review the rewrite, and publish updates straight to YouTube.',
+  },
+  {
+    q: 'Can my editor, agency, or educator team publish without my Google password?',
     a: 'Yes. Anyone granted Manager or Editor role on your YouTube channel signs in using their own Google account. You never share your master password or backup codes.',
   },
   {
     q: 'How do I get pricing and activate TubeWave Studio for my channel?',
-    a: 'Leave your Name, Phone Number, and Email in the enquiry form below. Our team will walk you through a quick demo on your channel workflow and share tailored creator or agency pricing.',
+    a: 'Leave your Name, Phone Number, and Email in the enquiry form below. Our team will walk you through a quick live setup on your channel workflow and share tailored creator or agency pricing.',
   },
 ];
 
@@ -244,6 +326,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
   onLoginClick,
 }) => {
   const [heroImgFailed, setHeroImgFailed] = useState(false);
+  const [selectedAudience, setSelectedAudience] = useState<AudienceKey>('solo');
   const [previewFormat, setPreviewFormat] = useState<FormatKey>('long');
   const [publishStage, setPublishStage] = useState<0 | 1 | 2 | 3>(0);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
@@ -360,15 +443,15 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
             <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-12 lg:gap-12">
               {/* Left Copy & CTAs */}
               <div className="animate-fade-up flex flex-col gap-6 lg:col-span-6">
-                <p className="text-xs font-semibold tracking-wide text-orange-600 uppercase">
-                  One-Click Upload &amp; Publish with Full SEO
+                <p className="text-xs font-semibold tracking-wide text-orange-600">
+                  For YouTubers, Shorts Creators, Educators &amp; Agencies
                 </p>
 
                 <h1
                   className="font-display font-extrabold tracking-tight text-blue-950"
                   style={{
-                    fontSize: 'clamp(2.3rem, 4.3vw, 3.6rem)',
-                    lineHeight: 1.06,
+                    fontSize: 'clamp(2.25rem, 4.2vw, 3.5rem)',
+                    lineHeight: 1.07,
                     textWrap: 'balance',
                   }}
                 >
@@ -379,8 +462,28 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
                 </h1>
 
                 <p className="max-w-xl text-base leading-relaxed text-slate-600 sm:text-lg">
-                  Built for YouTubers, editors, and agencies who want to publish faster. Import your channels, write SEO titles, chapters, and tags, export custom thumbnails, and push live to YouTube from one screen.
+                  Built for solo creators, daily Shorts channels, business educators, and multi-channel agencies. Import your channels, audit live channel SEO, schedule uploads across timezones, export 16:9 or 9:16 thumbnails, and publish straight to YouTube from one screen.
                 </p>
+
+                {/* Quick Customer Segment Jumps */}
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs font-medium text-slate-600">
+                  <span className="font-semibold text-blue-950">Built for:</span>
+                  {AUDIENCE_SEGMENTS.map((seg, idx) => (
+                    <React.Fragment key={seg.key}>
+                      {idx > 0 && <span aria-hidden="true" className="text-slate-300">·</span>}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedAudience(seg.key);
+                          onNavigate('home', 'audiences');
+                        }}
+                        className="text-blue-700 underline decoration-blue-200 underline-offset-4 transition-colors hover:text-orange-600 hover:decoration-orange-400"
+                      >
+                        {seg.shortLabel}
+                      </button>
+                    </React.Fragment>
+                  ))}
+                </div>
 
                 {/* Primary & Secondary CTAs */}
                 <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:items-center">
@@ -502,11 +605,158 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
           </div>
         </section>
 
-        {/* 2. HOW IT WORKS + INTERACTIVE 1-CLICK PUBLISH PREVIEW */}
+        {/* 2. TARGETED CUSTOMERS — Built for Every YouTube Team */}
+        <section
+          id="audiences"
+          className="scroll-mt-16 border-b border-blue-100 bg-white"
+        >
+          <div className="mx-auto max-w-[1200px] px-4 py-14 sm:px-6 lg:py-20">
+            <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
+              <div className="max-w-2xl space-y-3">
+                <p className="text-xs font-semibold tracking-wide text-orange-600">
+                  Built for Every YouTube Workflow
+                </p>
+                <h2
+                  className="font-display text-2xl font-extrabold tracking-tight text-blue-950 sm:text-4xl"
+                  style={{ textWrap: 'balance' }}
+                >
+                  One studio tailored to your channel stage and team size
+                </h2>
+                <p className="text-sm leading-relaxed text-slate-600 sm:text-base">
+                  Select your profile below or compare all four creator tracks to see how TubeWave fits your publishing routine.
+                </p>
+              </div>
+
+              {/* Interactive Customer Segmented Filter */}
+              <div
+                role="tablist"
+                aria-label="Filter customer workflow"
+                className="inline-flex flex-wrap gap-1 rounded-xl border border-blue-200 bg-blue-50/70 p-1 self-start lg:self-auto"
+              >
+                {AUDIENCE_SEGMENTS.map((seg) => {
+                  const active = selectedAudience === seg.key;
+                  return (
+                    <button
+                      key={seg.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setSelectedAudience(seg.key)}
+                      className={`whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors duration-150 ${
+                        active
+                          ? 'bg-blue-600 text-white shadow-xs'
+                          : 'text-blue-900 hover:bg-white'
+                      }`}
+                    >
+                      {seg.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Interactive Spotlight Summary for Selected Customer */}
+            {(() => {
+              const activeSeg =
+                AUDIENCE_SEGMENTS.find((s) => s.key === selectedAudience) ||
+                AUDIENCE_SEGMENTS[0];
+              return (
+                <div className="mt-8 rounded-2xl border border-blue-200 bg-gradient-to-r from-blue-50/80 via-white to-amber-50/60 p-6 sm:p-8">
+                  <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-center">
+                    <div className="space-y-2.5 lg:col-span-7">
+                      <p className="text-xs font-semibold text-blue-700">
+                        {activeSeg.audienceTag}
+                      </p>
+                      <h3 className="font-display text-xl font-extrabold text-blue-950 sm:text-2xl">
+                        {activeSeg.title}
+                      </h3>
+                      <p className="text-sm leading-relaxed text-slate-600">
+                        <span className="font-semibold text-slate-800">What slows you down: </span>
+                        {activeSeg.challenge}
+                      </p>
+                      <p className="text-sm leading-relaxed text-blue-950">
+                        <span className="font-semibold text-blue-700">How TubeWave solves it: </span>
+                        {activeSeg.solution}
+                      </p>
+                    </div>
+                    <div className="space-y-3 lg:col-span-5">
+                      <ul className="space-y-2 text-xs text-blue-950 sm:text-sm">
+                        {activeSeg.outcomes.map((out) => (
+                          <li key={out} className="flex items-start gap-2">
+                            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-orange-500" />
+                            <span>{out}</span>
+                          </li>
+                        ))}
+                      </ul>
+                      <div className="pt-2">
+                        <button
+                          type="button"
+                          onClick={() => scrollToContact(activeSeg.recommendedPlan)}
+                          className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-orange-500 px-5 py-2.5 text-xs font-bold text-white shadow-sm transition-colors hover:bg-orange-600"
+                        >
+                          <span>Book Demo for {activeSeg.shortLabel}</span>
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* All 4 Targeted Customer Cards (Visible in Semantic HTML for Visitors & Search Engines) */}
+            <div className="mt-6 grid grid-cols-1 gap-5 md:grid-cols-2">
+              {AUDIENCE_SEGMENTS.map((seg) => {
+                const isSelected = selectedAudience === seg.key;
+                return (
+                  <article
+                    key={seg.key}
+                    className={`flex flex-col justify-between gap-4 rounded-2xl border p-6 transition-colors duration-150 ${
+                      isSelected
+                        ? 'border-blue-600 bg-blue-50/35'
+                        : 'border-blue-100 bg-white hover:border-blue-200'
+                    }`}
+                  >
+                    <div className="space-y-2">
+                      <p className="text-xs font-medium text-slate-500">
+                        {seg.shortLabel} · {seg.audienceTag}
+                      </p>
+                      <h3 className="font-display text-lg font-bold text-blue-950">
+                        {seg.title}
+                      </h3>
+                      <p className="text-sm leading-relaxed text-slate-600">
+                        {seg.solution}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-blue-100 pt-3">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedAudience(seg.key)}
+                        className="text-xs font-semibold text-blue-700 hover:text-orange-600"
+                      >
+                        {isSelected ? 'Selected track' : 'Inspect workflow'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => scrollToContact(seg.recommendedPlan)}
+                        className="inline-flex items-center gap-1 text-xs font-bold text-orange-600 hover:text-orange-700"
+                      >
+                        <span>Request access</span>
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        {/* 3. HOW IT WORKS + INTERACTIVE 1-CLICK PUBLISH PREVIEW */}
         <section id="how-it-works" className="mx-auto max-w-[1200px] px-4 py-14 sm:px-6 lg:py-22">
           <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
             <div className="max-w-2xl space-y-3">
-              <p className="text-xs font-semibold tracking-wide text-blue-700 uppercase">
+              <p className="text-xs font-semibold tracking-wide text-blue-700">
                 How It Works
               </p>
               <h2
@@ -721,21 +971,21 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
           </div>
         </section>
 
-        {/* 3. CORE CAPABILITIES — Asymmetric Bento Grid */}
+        {/* 4. CORE CAPABILITIES — Asymmetric Bento Grid */}
         <section id="features" className="border-y border-blue-100 bg-amber-50/35">
           <div className="mx-auto max-w-[1200px] px-4 py-14 sm:px-6 lg:py-22">
             <div className="max-w-3xl space-y-3">
-              <p className="text-xs font-semibold tracking-wide text-orange-600 uppercase">
+              <p className="text-xs font-semibold tracking-wide text-orange-600">
                 Everything Inside TubeWave Studio
               </p>
               <h2
                 className="font-display text-2xl font-extrabold tracking-tight text-blue-950 sm:text-4xl"
                 style={{ textWrap: 'balance' }}
               >
-                Replace five open tabs with one fast creator workspace
+                Replace five open tabs with one fast YouTube workspace
               </h2>
               <p className="text-sm leading-relaxed text-slate-600 sm:text-base">
-                Every repetitive task between exporting your edit and hitting Publish is built directly into the same screen.
+                Video publishing, timezone scheduling, live channel SEO audits, AI metadata, and custom thumbnails live in the same browser studio.
               </p>
             </div>
 
@@ -745,26 +995,26 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
                 <div className="space-y-3">
                   <div className="inline-flex items-center gap-2 text-xs font-bold text-blue-700">
                     <Clock className="h-4 w-4 text-orange-500" />
-                    <span>01. Direct Publishing · Save 4+ Hours Weekly</span>
+                    <span>01. Direct Upload, Timezone Scheduling &amp; Playlists</span>
                   </div>
                   <h3 className="font-display text-xl font-bold text-blue-950 sm:text-2xl">
-                    Push videos, visibility, and thumbnails directly to YouTube
+                    Push videos, playlists, comments, and thumbnails in one pass
                   </h3>
                   <p className="text-sm leading-relaxed text-slate-600">
-                    Connect via Google once to pull in your live channel list. Publish 16:9 widescreen uploads or 9:16 vertical Shorts as Public, Unlisted, or Private straight from your browser—complete with instant thumbnail attachment and real-time sync.
+                    Publish 16:9 widescreen uploads or 9:16 vertical Shorts as Public, Unlisted, Private, or Scheduled in your exact audience timezone. Auto-add releases to a playlist, attach your JPEG thumbnail, and post an engagement comment ready to pin.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-blue-100 pt-4 text-xs font-semibold text-blue-900">
                   <span className="inline-flex items-center gap-1.5">
-                    <UploadCloud className="h-3.5 w-3.5 text-orange-500" />
-                    Direct API v3 upload
+                    <Calendar className="h-3.5 w-3.5 text-orange-500" />
+                    Timezone-safe scheduling
                   </span>
                   <span className="inline-flex items-center gap-1.5">
-                    <RefreshCw className="h-3.5 w-3.5 text-blue-600" />
-                    Live channel sync
+                    <Layers className="h-3.5 w-3.5 text-blue-600" />
+                    Auto-add to playlist
                   </span>
                   <span className="inline-flex items-center gap-1.5">
-                    <Layers className="h-3.5 w-3.5 text-amber-500" />
+                    <UploadCloud className="h-3.5 w-3.5 text-amber-600" />
                     Auto 9:16 → 16:9 fallback
                   </span>
                 </div>
@@ -774,18 +1024,18 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
               <div className="flex flex-col justify-between gap-6 rounded-2xl border border-amber-200/90 bg-gradient-to-b from-amber-50 to-white p-7 transition-all duration-200 hover:-translate-y-1 hover:shadow-xl hover:shadow-orange-900/5">
                 <div className="space-y-3">
                   <div className="inline-flex items-center gap-2 text-xs font-bold text-orange-600">
-                    <Wand2 className="h-4 w-4" />
-                    <span>02. AI SEO Writer</span>
+                    <Globe className="h-4 w-4" />
+                    <span>02. Live Channel SEO Audit</span>
                   </div>
                   <h3 className="font-display text-xl font-bold text-blue-950">
-                    Ranked titles, chapters &amp; 500-char tags
+                    Audit &amp; update live channel SEO
                   </h3>
                   <p className="text-sm leading-relaxed text-slate-600">
-                    Draft crisp 60-character hooks, searchable descriptions, timestamped chapter lists, and max-length tag sets matched to your channel&rsquo;s niche.
+                    Fetch your live YouTube About description, channel keywords, language, and country targeting—score SEO health with AI, apply the rewrite, and publish live to YouTube.
                   </p>
                 </div>
                 <p className="border-t border-amber-200/70 pt-4 text-xs font-semibold text-blue-900">
-                  No more staring at a blank YouTube Studio box.
+                  Keep older channels search-ready without guesswork.
                 </p>
               </div>
 
@@ -794,17 +1044,17 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
                 <div className="space-y-3">
                   <div className="inline-flex items-center gap-2 text-xs font-bold text-orange-600">
                     <ImageIcon className="h-4 w-4" />
-                    <span>03. Thumbnail Studio</span>
+                    <span>03. AI SEO &amp; Thumbnail Studio</span>
                   </div>
                   <h3 className="font-display text-xl font-bold text-blue-950">
-                    Design &amp; attach high-CTR JPEG covers
+                    Ranked metadata &amp; JPEG covers
                   </h3>
                   <p className="text-sm leading-relaxed text-slate-600">
-                    Build sharp 1280×720 or vertical thumbnails with bold typography, brand color presets, and mobile safe-zone previews—then push straight to your video ID.
+                    Write 60-char titles, timestamped chapters, and 500-char keyword tags alongside bold 1280×720 or 9:16 thumbnails exported cleanly as JPEGs.
                   </p>
                 </div>
                 <p className="border-t border-orange-200/70 pt-4 text-xs font-semibold text-blue-900">
-                  Skip heavy design apps on upload day.
+                  Skip separate design &amp; keyword tabs on upload day.
                 </p>
               </div>
 
@@ -819,21 +1069,21 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
                     Switch channels in seconds without mixing brand links
                   </h3>
                   <p className="text-sm leading-relaxed text-slate-600">
-                    Keep isolated voice notes, keyword pillars, and affiliate or sponsor link blocks per channel. Editors and managers verify with their own Google accounts while drafts stay local in your browser.
+                    Separate Self-Owned and Brand/Managed channels with isolated brand voices, keyword pillars, and sponsor footer links. Editors and channel managers connect using their own Google accounts while tokens stay strictly in browser memory.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-blue-100 pt-4 text-xs font-semibold text-blue-900">
                   <span className="inline-flex items-center gap-1.5">
                     <Users className="h-3.5 w-3.5 text-blue-600" />
-                    Owner &amp; manager access
+                    Owner &amp; Brand Account access
                   </span>
                   <span className="inline-flex items-center gap-1.5">
                     <ShieldCheck className="h-3.5 w-3.5 text-orange-500" />
                     Memory-only OAuth tokens
                   </span>
                   <span className="inline-flex items-center gap-1.5">
-                    <Lock className="h-3.5 w-3.5 text-amber-600" />
-                    Password-locked studio gate
+                    <RefreshCw className="h-3.5 w-3.5 text-blue-600" />
+                    Live channel sync
                   </span>
                 </div>
               </div>
@@ -841,11 +1091,11 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
           </div>
         </section>
 
-        {/* 4. BEFORE VS AFTER COMPARISON */}
+        {/* 5. BEFORE VS AFTER COMPARISON */}
         <section id="challenges" className="mx-auto max-w-[1200px] px-4 py-14 sm:px-6 lg:py-20">
           <div className="max-w-2xl space-y-3">
-            <p className="text-xs font-semibold tracking-wide text-blue-700 uppercase">
-              Why YouTubers Switch
+            <p className="text-xs font-semibold tracking-wide text-blue-700">
+              Why Creators &amp; Agencies Switch
             </p>
             <h2
               className="font-display text-2xl font-extrabold tracking-tight text-blue-950 sm:text-3xl"
@@ -896,8 +1146,8 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
         <section id="plans" className="scroll-mt-16 border-y border-blue-100 bg-gradient-to-b from-blue-50/60 to-white">
           <div className="mx-auto max-w-[1200px] px-4 py-14 sm:px-6 lg:py-22">
             <div className="mx-auto max-w-2xl space-y-3 text-center">
-              <p className="text-xs font-semibold tracking-wide text-orange-600 uppercase">
-                Creator &amp; Agency Pricing
+              <p className="text-xs font-semibold tracking-wide text-orange-600">
+                Creator, Educator &amp; Agency Pricing
               </p>
               <h2
                 className="font-display text-2xl font-extrabold tracking-tight text-blue-950 sm:text-4xl"
@@ -1092,8 +1342,8 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
             />
             <div className="relative flex flex-col justify-between gap-8 lg:flex-row lg:items-center">
               <div className="max-w-2xl space-y-3">
-                <p className="text-xs font-bold tracking-wide text-yellow-300 uppercase">
-                  Stop Spending Upload Day Inside Five Tabs
+                <p className="text-xs font-bold tracking-wide text-yellow-300">
+                  Built to replace five separate creator tabs
                 </p>
                 <h2
                   className="font-display text-2xl font-extrabold tracking-tight sm:text-4xl"
@@ -1211,7 +1461,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
             <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12 lg:items-center lg:gap-10">
               {/* Left Conversion Pitch (second on mobile, left on desktop) */}
               <div className="order-2 space-y-5 lg:order-1 lg:col-span-5">
-                <p className="text-xs font-bold tracking-wide text-yellow-300 uppercase">
+                <p className="text-xs font-bold tracking-wide text-yellow-300">
                   Request Demo &amp; Pricing
                 </p>
                 <h2
@@ -1406,7 +1656,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
         {/* 9. CREATOR FAQ */}
         <section id="faq" className="mx-auto max-w-[900px] px-4 py-14 sm:px-6 lg:py-20">
           <div className="space-y-2 text-center">
-            <p className="text-xs font-semibold tracking-wide text-blue-700 uppercase">
+            <p className="text-xs font-semibold tracking-wide text-blue-700">
               Common Questions
             </p>
             <h2 className="font-display text-2xl font-extrabold tracking-tight text-blue-950 sm:text-3xl">

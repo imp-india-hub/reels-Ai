@@ -840,6 +840,56 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
+  useEffect(() => {
+    const seoMap: Record<
+      AppView,
+      { title: string; description: string; path: string; robots: string }
+    > = {
+      home: {
+        title: 'TubeWave Studio — YouTube Upload, SEO Audit & Channel Manager',
+        description:
+          'Upload 16:9 videos and Shorts in one click, run live YouTube channel SEO audits, schedule across timezones, and craft custom thumbnails with TubeWave Studio.',
+        path: '/',
+        robots: 'index, follow',
+      },
+      privacy: {
+        title: 'Privacy Policy — TubeWave Studio',
+        description:
+          'Read how TubeWave Studio handles Google OAuth scopes, browser-memory YouTube tokens, and creator channel privacy.',
+        path: '/privacy',
+        robots: 'index, follow',
+      },
+      terms: {
+        title: 'Terms of Service — TubeWave Studio',
+        description:
+          'Terms of Service and YouTube API client usage terms for TubeWave Studio by DMN Group, India.',
+        path: '/terms',
+        robots: 'index, follow',
+      },
+      studio: {
+        title: 'Workspace — TubeWave Studio',
+        description: 'TubeWave Studio creator workspace for YouTube channel publishing and SEO.',
+        path: window.location.pathname || '/studio',
+        robots: 'noindex, nofollow',
+      },
+    };
+
+    const meta = seoMap[appView];
+    document.title = meta.title;
+    const canonicalUrl = `${window.location.origin}${meta.path}`;
+
+    const setMeta = (selector: string, attr: string, value: string) => {
+      const el = document.querySelector<HTMLElement>(selector);
+      if (el) el.setAttribute(attr, value);
+    };
+    setMeta('meta[name="description"]', 'content', meta.description);
+    setMeta('meta[name="robots"]', 'content', meta.robots);
+    setMeta('meta[property="og:title"]', 'content', meta.title);
+    setMeta('meta[property="og:description"]', 'content', meta.description);
+    setMeta('meta[property="og:url"]', 'content', canonicalUrl);
+    setMeta('link[rel="canonical"]', 'href', canonicalUrl);
+  }, [appView]);
+
   const navigatePublic = useCallback(
     (route: PublicPageRoute, sectionId?: string) => {
       const targetPath =
@@ -936,6 +986,13 @@ export default function App() {
         scrimOpacity: 58,
         durationLabel: isShort ? '0:45' : '10:00',
         fontScale: 1,
+        ...(activeChannel.defaultLogoUrl
+          ? {
+              logoUrl: activeChannel.defaultLogoUrl,
+              logoScale: activeChannel.defaultLogoScale ?? 1,
+              logoBgStyle: activeChannel.defaultLogoBgStyle ?? 'none',
+            }
+          : {}),
       },
       seoNotes: [],
       updatedAt: new Date().toISOString(),
@@ -1810,6 +1867,7 @@ export default function App() {
                     setSelectedPostId(postId);
                     setActiveTab('thumbnails');
                   }}
+                  onUpdateChannel={handleUpdateChannel}
                 />
               )}
 
@@ -1824,6 +1882,7 @@ export default function App() {
                   onSignIn={handleSignIn}
                   onSelectPost={(postId) => setSelectedPostId(postId)}
                   onSavePost={handleSavePost}
+                  onUpdateChannel={handleUpdateChannel}
                 />
               )}
 
@@ -1877,6 +1936,10 @@ export default function App() {
                 <ChannelSettings
                   channel={activeChannel}
                   totalChannels={workspace.channels.length}
+                  accessToken={
+                    getAccessTokenForChannel(activeChannel?.youtubeChannelId) || accessToken
+                  }
+                  onSignIn={handleSignIn}
                   onUpdateChannel={handleUpdateChannel}
                   onOpenChannelSearch={() => setChannelSearchOpen(true)}
                   onDeleteChannel={handleDeleteChannel}

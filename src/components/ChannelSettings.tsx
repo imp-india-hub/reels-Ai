@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Eye, Save, Search, Trash2, X } from 'lucide-react';
 import type { YouTubeChannel } from '../types';
+import { ChannelSeoAuditPanel } from './ChannelSeoAuditPanel';
 
 interface ChannelSettingsProps {
   channel: YouTubeChannel;
   totalChannels: number;
+  accessToken: string | null;
+  onSignIn: () => Promise<void>;
   onUpdateChannel: (updated: YouTubeChannel) => Promise<void>;
   onOpenChannelSearch: () => void;
   onDeleteChannel: (channelId: string) => Promise<void>;
@@ -13,6 +16,8 @@ interface ChannelSettingsProps {
 export const ChannelSettings: React.FC<ChannelSettingsProps> = ({
   channel,
   totalChannels,
+  accessToken,
+  onSignIn,
   onUpdateChannel,
   onOpenChannelSearch,
   onDeleteChannel,
@@ -81,6 +86,14 @@ export const ChannelSettings: React.FC<ChannelSettingsProps> = ({
             This channel is open in temporary search preview mode. Settings cannot be saved to your account unless you own or manage the channel.
           </span>
         </div>
+      )}
+
+      {!isPreview && (
+        <ChannelSeoAuditPanel
+          channel={channel}
+          accessToken={accessToken}
+          onSignIn={onSignIn}
+        />
       )}
 
       <form

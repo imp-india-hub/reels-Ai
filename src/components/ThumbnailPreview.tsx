@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Image as ImageIcon } from 'lucide-react';
 import type { ThumbnailConfig, VideoFormat } from '../types';
 
@@ -16,7 +16,19 @@ export const ThumbnailPreview: React.FC<ThumbnailPreviewProps> = ({
   className = '',
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
+  const [logoFailed, setLogoFailed] = useState(false);
   const isShort = format === 'short';
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [config.bgImageUrl]);
+
+  useEffect(() => {
+    setLogoFailed(false);
+  }, [config.logoUrl]);
+
+  const logoScale = Math.max(0.6, Math.min(1.6, config.logoScale ?? 1));
+  const logoBgStyle = config.logoBgStyle || 'none';
 
   const alignClasses =
     config.textAlignment === 'center'
@@ -114,6 +126,40 @@ export const ThumbnailPreview: React.FC<ThumbnailPreviewProps> = ({
         <span className="absolute top-2.5 left-2.5 z-10 rounded bg-red-600/90 px-1.5 py-0.5 font-mono text-[10px] font-bold tracking-wide text-white uppercase">
           9:16 Short
         </span>
+      )}
+
+      {config.logoUrl && !logoFailed && (
+        <div
+          className={`pointer-events-none absolute z-20 flex items-center justify-end ${
+            logoBgStyle === 'dark'
+              ? compact
+                ? 'rounded bg-slate-950/85 p-0.5 ring-1 ring-white/20 shadow-sm'
+                : 'rounded-lg bg-slate-950/80 p-1.5 ring-1 ring-white/20 shadow-md'
+              : logoBgStyle === 'light'
+                ? compact
+                  ? 'rounded bg-white/95 p-0.5 ring-1 ring-slate-900/10 shadow-sm'
+                  : 'rounded-lg bg-white/95 p-1.5 ring-1 ring-slate-900/10 shadow-md'
+                : ''
+          }`}
+          style={{
+            top: isShort ? '2.5%' : '4.5%',
+            right: isShort ? '4%' : '3%',
+            maxWidth: `${(isShort ? 24 : 18) * logoScale}%`,
+            maxHeight: `${(isShort ? 8 : 13.5) * logoScale}%`,
+          }}
+        >
+          <img
+            src={config.logoUrl}
+            alt="Channel logo"
+            referrerPolicy="no-referrer"
+            onError={() => setLogoFailed(true)}
+            className={`max-h-full max-w-full object-contain ${
+              logoBgStyle === 'none'
+                ? 'drop-shadow-[0_2px_8px_rgba(0,0,0,0.7)]'
+                : ''
+            }`}
+          />
+        </div>
       )}
 
       {config.durationLabel && (
@@ -269,7 +315,133 @@ async function renderThumbnailToCanvas(
   ctx.shadowBlur = 0;
   ctx.shadowOffsetY = 0;
 
+  if (config.logoUrl) {
+    await new Promise<void>((resolve) => {
+      const logoImg = new Image();
+      if (/^https?:\/\//i.test(config.logoUrl || '')) {
+        logoImg.crossOrigin = 'anonymous';
+      }
+      logoImg.onload = () => {
+        const natW = logoImg.naturalWidth || logoImg.width || 0;
+        const natH = logoImg.naturalHeight || logoImg.height || 0;
+        if (!natW || !natH) {
+          resolve();
+          return;
+        }
+        const scaleLogo = Math.max(0.6, Math.min(1.6, config.logoScale ?? 1));
+        const marginTop = Math.round(height * (isShort ? 0.025 : 0.045));
+        const marginRight = Math.round(width * (isShort ? 0.04 : 0.03));
+        const maxBoxW = Math.round(width * (isShort ? 0.24 : 0.18) * scaleLogo);
+        const maxBoxH = Math.round(height * (isShort ? 0.075 : 0.125) * scaleLogo);
+        const bgStyle = config.logoBgStyle || 'none';
+        const pad = bgStyle === 'none' ? 0 : isShort ? 14 : 12;
+
+        const availW = Math.max(24, maxBoxW - pad * 2);
+        const availH = Math.max(24, maxBoxH - pad * 2);
+        const ratio = Math.min(availW / natW, availH / natH);
+        const drawW = Math.max(16, Math.round(natW * ratio));
+        const drawH = Math.max(16, Math.round(natH * ratio));
+        const boxW = drawW + pad * 2;
+        const boxH = drawH + pad * 2;
+        const boxX = width - marginRight - boxW;
+        const boxY = marginTop;
+
+        ctx.save();
+        if (bgStyle === 'dark' || bgStyle === 'light') {
+          const radius = isShort ? 16 : 12;
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
+          ctx.shadowBlur = 16;
+          ctx.shadowOffsetY = 4;
+          drawRoundedRectPath(ctx, boxX, boxY, boxW, boxH, radius);
+          ctx.fillStyle =
+            bgStyle === 'dark' ? 'rgba(15, 23, 42, 0.82)' : 'rgba(255, 255, 255, 0.95)';
+          ctx.fill();
+
+          ctx.shadowColor = 'transparent';
+          ctx.shadowBlur = 0;
+          ctx.shadowOffsetY = 0;
+          ctx.lineWidth = 2;
+          ctx.strokeStyle =
+            bgStyle === 'dark' ? 'rgba(255, 255, 255, 0.22)' : 'rgba(15, 23, 42, 0.12)';
+          ctx.stroke();
+
+          ctx.drawImage(logoImg, boxX + pad, boxY + pad, drawW, drawH);
+        } else {
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
+          ctx.shadowBlur = 14;
+          ctx.shadowOffsetY = 3;
+          ctx.drawImage(logoImg, boxX, boxY, drawW, drawH);
+        }
+        ctx.restore();
+        resolve();
+      };
+      logoImg.onerror = () => resolve();
+      logoImg.src = config.logoUrl || '';
+    });
+  }
+
   return canvas;
+}
+
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
+
+export async function resizeLogoFileToDataUrl(file: File): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('Please choose a PNG, JPG, WebP, or SVG logo image.');
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    throw new Error('Logo file is too large (max 10 MB).');
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Could not read the selected logo image.'));
+      el.src = objectUrl;
+    });
+
+    const maxDim = 360;
+    const rawW = img.naturalWidth || img.width || maxDim;
+    const rawH = img.naturalHeight || img.height || maxDim;
+    const scale = Math.min(1, maxDim / Math.max(rawW, rawH));
+    const targetW = Math.max(1, Math.round(rawW * scale));
+    const targetH = Math.max(1, Math.round(rawH * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Canvas 2D context is unavailable.');
+    }
+    ctx.clearRect(0, 0, targetW, targetH);
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+    return canvas.toDataURL('image/png');
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
 }
 
 export async function renderThumbnailToPngBlob(

@@ -47,10 +47,10 @@ export const PublicHeader: React.FC<PublicHeaderProps> = ({
         >
           <button
             type="button"
-            onClick={() => onNavigate('home', 'how-it-works')}
+            onClick={() => onNavigate('home', 'audiences')}
             className="shrink-0 whitespace-nowrap transition-colors duration-150 hover:text-orange-600"
           >
-            How It Works
+            Who It&rsquo;s For
           </button>
           <button
             type="button"
@@ -115,6 +115,13 @@ export const PublicHeader: React.FC<PublicHeaderProps> = ({
           className="border-t border-blue-100 bg-white px-4 py-3 shadow-lg md:hidden"
         >
           <div className="flex flex-col gap-1 text-sm font-medium text-blue-950">
+            <button
+              type="button"
+              onClick={() => handleMobileNav('home', 'audiences')}
+              className="flex min-h-[44px] items-center rounded-xl px-3 text-left transition-colors hover:bg-blue-50 hover:text-blue-700"
+            >
+              Who It&rsquo;s For
+            </button>
             <button
               type="button"
               onClick={() => handleMobileNav('home', 'how-it-works')}

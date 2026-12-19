@@ -18,7 +18,7 @@ function createFirestoreDb() {
   try {
     return initializeFirestore(
       firebaseApp,
-      { experimentalForceLongPolling: true },
+      { experimentalAutoDetectLongPolling: true },
       firebaseConfig.firestoreDatabaseId
     );
   } catch {
@@ -106,13 +106,32 @@ export function formatFriendlyFirestoreError(err: unknown): string {
 
 let connectionTested = false;
 export function testFirestoreConnection(): void {
-  if (connectionTested) return;
+  if (connectionTested || typeof window === 'undefined') return;
   connectionTested = true;
-  void getDocFromServer(doc(db, 'test', 'connection')).catch((error) => {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+
+  const probe = (attempt: number) => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return;
     }
-  });
+    void getDocFromServer(doc(db, 'test', 'connection')).catch((error) => {
+      const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+      const isTransientOffline =
+        msg.includes('the client is offline') ||
+        msg.includes('unavailable') ||
+        msg.includes('could not reach cloud firestore');
+      if (isTransientOffline && attempt === 0) {
+        window.setTimeout(() => probe(1), 2000);
+        return;
+      }
+      if (isTransientOffline) {
+        console.warn(
+          'Firestore backend temporarily unreachable. The app will automatically reconnect when network access is restored.'
+        );
+      }
+    });
+  };
+
+  probe(0);
 }
 
 testFirestoreConnection();

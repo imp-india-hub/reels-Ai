@@ -217,6 +217,7 @@ async function resolveAccountAccess(user) {
           result = {
             isAdmin: false,
             isActive: false,
+            status: "suspended",
             reason: "Your account has been paused by an administrator.",
             cachedAt: now
           };
@@ -224,6 +225,7 @@ async function resolveAccountAccess(user) {
           result = {
             isAdmin: false,
             isActive: false,
+            status: "pending",
             reason: "Your account is pending admin approval.",
             cachedAt: now
           };
@@ -231,11 +233,12 @@ async function resolveAccountAccess(user) {
           result = {
             isAdmin: false,
             isActive: false,
+            status: "expired",
             reason: "Your subscription or trial has expired. Contact admin to renew.",
             cachedAt: now
           };
         } else {
-          result = { isAdmin: false, isActive: true, cachedAt: now };
+          result = { isAdmin: false, isActive: true, status: "active", cachedAt: now };
         }
       }
     }
@@ -336,40 +339,17 @@ function persistEnquiry(enquiry) {
   } catch {
   }
 }
-async function sendEnquiryNotificationEmail(enquiry) {
+var pendingApprovalEmailSentAt = /* @__PURE__ */ new Map();
+var PENDING_APPROVAL_EMAIL_COOLDOWN_MS = 12 * 60 * 60 * 1e3;
+async function sendAdminNotificationEmail(opts) {
   const targetEmail = stripHeaderNewlines(
     process.env.CONTACT_TO_EMAIL?.trim() || "impressionschoolsindia@gmail.com"
   );
   if (!SIMPLE_EMAIL_REGEX.test(targetEmail)) {
-    console.warn("[TubeWave Enquiry] Invalid CONTACT_TO_EMAIL configuration.");
+    console.warn(`[${opts.logTag}] Invalid CONTACT_TO_EMAIL configuration.`);
     return false;
   }
-  const safeNameHeader = stripHeaderNewlines(enquiry.name);
-  const safeReplyTo = stripHeaderNewlines(enquiry.email);
-  const subject = `New TubeWave Studio Demo Enquiry \u2014 ${safeNameHeader}`;
-  const text = [
-    "New demo enquiry received from TubeWave Studio:",
-    "",
-    `Name: ${enquiry.name}`,
-    `Phone Number: ${enquiry.number}`,
-    `Email: ${enquiry.email}`,
-    `Submitted At: ${enquiry.createdAt}`,
-    `Enquiry ID: ${enquiry.id}`
-  ].join("\n");
-  const html = `
-    <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;border:1px solid #bfdbfe;border-radius:12px;overflow:hidden;">
-      <div style="background:linear-gradient(90deg,#1d4ed8,#f97316);padding:18px 24px;color:#ffffff;">
-        <h2 style="margin:0;font-size:18px;">New TubeWave Studio Enquiry</h2>
-        <p style="margin:4px 0 0;font-size:12px;color:#fef3c7;">Captured from your public homepage form</p>
-      </div>
-      <div style="padding:22px 24px;background:#ffffff;color:#172554;font-size:14px;line-height:1.6;">
-        <p style="margin:0 0 10px;"><strong>Name:</strong> ${escapeHtml(enquiry.name)}</p>
-        <p style="margin:0 0 10px;"><strong>Phone Number:</strong> ${escapeHtml(enquiry.number)}</p>
-        <p style="margin:0 0 10px;"><strong>Email:</strong> ${escapeHtml(enquiry.email)}</p>
-        <p style="margin:14px 0 0;font-size:12px;color:#475569;">Submitted: ${escapeHtml(enquiry.createdAt)} \xB7 ID: ${escapeHtml(enquiry.id)}</p>
-      </div>
-    </div>
-  `.trim();
+  const safeReplyTo = opts.replyTo && SIMPLE_EMAIL_REGEX.test(stripHeaderNewlines(opts.replyTo)) ? stripHeaderNewlines(opts.replyTo) : targetEmail;
   const resendApiKey = process.env.RESEND_API_KEY?.trim();
   if (resendApiKey) {
     try {
@@ -386,20 +366,20 @@ async function sendEnquiryNotificationEmail(enquiry) {
           from: fromAddress,
           to: [targetEmail],
           reply_to: safeReplyTo,
-          subject,
-          text,
-          html
+          subject: opts.subject,
+          text: opts.text,
+          html: opts.html
         }),
         signal: AbortSignal.timeout(8e3)
       });
       if (response.ok) {
-        console.log("[TubeWave Enquiry] Email notification sent via Resend.");
+        console.log(`[${opts.logTag}] Email notification sent via Resend.`);
         return true;
       }
-      console.warn(`[TubeWave Enquiry] Resend returned HTTP ${response.status}.`);
+      console.warn(`[${opts.logTag}] Resend returned HTTP ${response.status}.`);
     } catch (err) {
       console.warn(
-        "[TubeWave Enquiry] Resend delivery error:",
+        `[${opts.logTag}] Resend delivery error:`,
         err instanceof Error ? err.message : "Unknown error"
       );
     }
@@ -426,25 +406,103 @@ async function sendEnquiryNotificationEmail(enquiry) {
         envelopeFrom: cleanSmtpUser,
         to: targetEmail,
         replyTo: safeReplyTo,
-        subject,
-        text,
-        html
+        subject: opts.subject,
+        text: opts.text,
+        html: opts.html
       });
-      console.log("[TubeWave Enquiry] Email notification sent via SMTP.");
+      console.log(`[${opts.logTag}] Email notification sent via SMTP.`);
       return true;
     } catch (err) {
       console.warn(
-        "[TubeWave Enquiry] SMTP delivery error:",
+        `[${opts.logTag}] SMTP delivery error:`,
         err instanceof Error ? err.message : "Unknown error"
       );
     }
   }
   if (!resendApiKey && !(smtpUser && smtpPass)) {
     console.info(
-      "[TubeWave Enquiry] Email forwarding is not configured yet. Add RESEND_API_KEY or SMTP_USER + SMTP_PASS in Secrets/Env to forward leads to your inbox."
+      `[${opts.logTag}] Email forwarding is not configured yet. Add RESEND_API_KEY or SMTP_USER + SMTP_PASS in Secrets/Env to forward alerts to your inbox.`
     );
   }
   return false;
+}
+async function sendEnquiryNotificationEmail(enquiry) {
+  const safeNameHeader = stripHeaderNewlines(enquiry.name);
+  const subject = `New TubeWave Studio Demo Enquiry \u2014 ${safeNameHeader}`;
+  const text = [
+    "New demo enquiry received from TubeWave Studio:",
+    "",
+    `Name: ${enquiry.name}`,
+    `Phone Number: ${enquiry.number}`,
+    `Email: ${enquiry.email}`,
+    `Submitted At: ${enquiry.createdAt}`,
+    `Enquiry ID: ${enquiry.id}`
+  ].join("\n");
+  const html = `
+    <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;border:1px solid #bfdbfe;border-radius:12px;overflow:hidden;">
+      <div style="background:linear-gradient(90deg,#1d4ed8,#f97316);padding:18px 24px;color:#ffffff;">
+        <h2 style="margin:0;font-size:18px;">New TubeWave Studio Enquiry</h2>
+        <p style="margin:4px 0 0;font-size:12px;color:#fef3c7;">Captured from your public homepage form</p>
+      </div>
+      <div style="padding:22px 24px;background:#ffffff;color:#172554;font-size:14px;line-height:1.6;">
+        <p style="margin:0 0 10px;"><strong>Name:</strong> ${escapeHtml(enquiry.name)}</p>
+        <p style="margin:0 0 10px;"><strong>Phone Number:</strong> ${escapeHtml(enquiry.number)}</p>
+        <p style="margin:0 0 10px;"><strong>Email:</strong> ${escapeHtml(enquiry.email)}</p>
+        <p style="margin:14px 0 0;font-size:12px;color:#475569;">Submitted: ${escapeHtml(enquiry.createdAt)} \xB7 ID: ${escapeHtml(enquiry.id)}</p>
+      </div>
+    </div>
+  `.trim();
+  return sendAdminNotificationEmail({
+    subject,
+    text,
+    html,
+    replyTo: enquiry.email,
+    logTag: "TubeWave Enquiry"
+  });
+}
+async function sendPendingApprovalNotificationEmail(user, dashboardUrl, displayNameInput) {
+  const displayName = stripHeaderNewlines(
+    (displayNameInput || "").trim().slice(0, 120) || user.email.split("@")[0] || "New User"
+  );
+  const safeEmail = stripHeaderNewlines(user.email);
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  const subject = `Approval Required \u2014 ${displayName} (${safeEmail})`;
+  const text = [
+    "A new user signed in to TubeWave Studio and is waiting for your approval:",
+    "",
+    `Name: ${displayName}`,
+    `Email: ${safeEmail}`,
+    `User ID: ${user.uid}`,
+    `Signed In At: ${nowIso}`,
+    "",
+    `Approve or edit access in Admin User Management: ${dashboardUrl}`
+  ].join("\n");
+  const html = `
+    <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;border:1px solid #bfdbfe;border-radius:12px;overflow:hidden;">
+      <div style="background:linear-gradient(90deg,#1d4ed8,#f97316);padding:18px 24px;color:#ffffff;">
+        <h2 style="margin:0;font-size:18px;">New User Approval Required</h2>
+        <p style="margin:4px 0 0;font-size:12px;color:#fef3c7;">Someone just signed in to TubeWave Studio and is waiting in Pending Approval</p>
+      </div>
+      <div style="padding:22px 24px;background:#ffffff;color:#172554;font-size:14px;line-height:1.6;">
+        <p style="margin:0 0 10px;"><strong>Name:</strong> ${escapeHtml(displayName)}</p>
+        <p style="margin:0 0 10px;"><strong>Google Email:</strong> ${escapeHtml(safeEmail)}</p>
+        <p style="margin:0 0 14px;font-size:12px;color:#475569;">Signed in: ${escapeHtml(nowIso)} \xB7 UID: ${escapeHtml(user.uid)}</p>
+        <a href="${escapeHtml(dashboardUrl)}" style="display:inline-block;background:#1d4ed8;color:#ffffff;text-decoration:none;font-weight:700;font-size:13px;padding:10px 18px;border-radius:8px;">
+          Open Admin User Management
+        </a>
+        <p style="margin:14px 0 0;font-size:12px;color:#64748b;">
+          Sign in with your admin Google account, open <strong>User Management</strong>, unlock with your admin password, and click <strong>Approve</strong>.
+        </p>
+      </div>
+    </div>
+  `.trim();
+  return sendAdminNotificationEmail({
+    subject,
+    text,
+    html,
+    replyTo: safeEmail,
+    logTag: "TubeWave Approval Alert"
+  });
 }
 function wrapBase64(input) {
   const encoded = Buffer.from(input, "utf-8").toString("base64");
@@ -1050,6 +1108,52 @@ function createApiApp() {
     }
     res.json({ ok: true, message: "Enquiry received successfully." });
   });
+  app2.post(
+    "/api/admin/notify-pending-approval",
+    async (req, res) => {
+      const user = await verifyFirebaseIdToken(req);
+      if (!user) {
+        res.status(401).json({ error: "Authentication required." });
+        return;
+      }
+      const access = await resolveAccountAccess(user);
+      if (access.isAdmin || access.isActive || access.status !== "pending") {
+        res.json({ ok: true, sent: false, skipped: "not_pending" });
+        return;
+      }
+      const now = Date.now();
+      const lastSent = pendingApprovalEmailSentAt.get(user.uid) ?? 0;
+      if (now - lastSent < PENDING_APPROVAL_EMAIL_COOLDOWN_MS) {
+        res.json({ ok: true, sent: false, skipped: "cooldown" });
+        return;
+      }
+      let dashboardUrl = "https://testdigital.store/login";
+      const originHeader = typeof req.headers.origin === "string" ? req.headers.origin : "";
+      if (/^https:\/\/(testdigital\.store|www\.testdigital\.store|reels-ai-pink\.vercel\.app|[a-z0-9-]+\.run\.app)$/i.test(
+        originHeader
+      )) {
+        dashboardUrl = `${originHeader}/login`;
+      }
+      pendingApprovalEmailSentAt.set(user.uid, now);
+      if (pendingApprovalEmailSentAt.size > 1e3) {
+        for (const [uidKey, ts] of pendingApprovalEmailSentAt.entries()) {
+          if (now - ts >= PENDING_APPROVAL_EMAIL_COOLDOWN_MS) {
+            pendingApprovalEmailSentAt.delete(uidKey);
+          }
+        }
+      }
+      const rawDisplayName = typeof req.body?.displayName === "string" ? (req.body.displayName || "").trim().slice(0, 120) : "";
+      const sent = await sendPendingApprovalNotificationEmail(
+        user,
+        dashboardUrl,
+        rawDisplayName
+      );
+      if (!sent) {
+        pendingApprovalEmailSentAt.delete(user.uid);
+      }
+      res.json({ ok: true, sent });
+    }
+  );
   app2.use("/api", async (req, res, next) => {
     if (req.path.startsWith("/app-auth/") || req.path === "/contact" && req.method === "POST" || req.path.startsWith("/youtube/search-channels") || req.path.startsWith("/youtube/preview-channel")) {
       const user2 = await verifyFirebaseIdToken(req);
@@ -2273,29 +2377,6 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
       if (ownership.ownedIds.has(incoming.youtubeChannelId)) {
         isManagedOrHeld = true;
         token = ownership.tokenByChannelId.get(incoming.youtubeChannelId) || tokens[0];
-      } else {
-        for (const tok of tokens) {
-          try {
-            const verifyRes = await fetch(
-              `https://www.googleapis.com/youtube/v3/channels?part=id,status&id=${encodeURIComponent(
-                incoming.youtubeChannelId
-              )}&mine=true`,
-              {
-                headers: { Authorization: `Bearer ${tok}` },
-                signal: AbortSignal.timeout(3500)
-              }
-            );
-            if (verifyRes.ok) {
-              const parsed = await safeParseUpstreamJson(verifyRes);
-              if (parsed.ok && parsed.data?.items && parsed.data.items.length > 0) {
-                isManagedOrHeld = true;
-                token = tok;
-                break;
-              }
-            }
-          } catch {
-          }
-        }
       }
     } catch {
     }
@@ -2911,6 +2992,320 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
       }
     }
   );
+  app2.get(
+    "/api/youtube/channels/:youtubeChannelId/branding",
+    async (req, res) => {
+      const token = getYouTubeToken(req);
+      if (!token) {
+        res.status(401).json({ error: "Authorization Bearer token required." });
+        return;
+      }
+      const youtubeChannelId = String(req.params.youtubeChannelId || "").trim();
+      if (!youtubeChannelId || !/^UC[a-zA-Z0-9_-]{20,}$/.test(youtubeChannelId)) {
+        res.status(400).json({ error: "Valid YouTube Channel ID (UC...) is required." });
+        return;
+      }
+      try {
+        const ytRes = await fetch(
+          `https://www.googleapis.com/youtube/v3/channels?part=snippet,brandingSettings,statistics,topicDetails&id=${encodeURIComponent(
+            youtubeChannelId
+          )}`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        const parsed = await safeParseUpstreamJson(ytRes);
+        if (!parsed.ok) {
+          res.status(parsed.status).json({
+            error: parsed.errorMessage || "Unable to load channel branding from YouTube."
+          });
+          return;
+        }
+        const item = parsed.data?.items?.[0];
+        if (!item?.id) {
+          res.status(404).json({
+            error: "Channel not found or not accessible with the current Google token."
+          });
+          return;
+        }
+        const chBrand = item.brandingSettings?.channel || {};
+        res.json({
+          channel: {
+            id: item.id,
+            title: item.snippet?.title || chBrand.title || "",
+            customUrl: item.snippet?.customUrl || "",
+            description: chBrand.description ?? item.snippet?.description ?? "",
+            keywords: chBrand.keywords || "",
+            defaultLanguage: chBrand.defaultLanguage || item.snippet?.defaultLanguage || "",
+            country: chBrand.country || item.snippet?.country || "",
+            unsubscribedTrailer: chBrand.unsubscribedTrailer || "",
+            bannerImageUrl: item.brandingSettings?.image?.bannerExternalUrl || "",
+            avatarUrl: item.snippet?.thumbnails?.high?.url || item.snippet?.thumbnails?.medium?.url || item.snippet?.thumbnails?.default?.url || "",
+            subscriberCount: item.statistics?.subscriberCount || "0",
+            videoCount: item.statistics?.videoCount || "0",
+            viewCount: item.statistics?.viewCount || "0",
+            publishedAt: item.snippet?.publishedAt || ""
+          }
+        });
+      } catch (err) {
+        res.status(500).json({
+          error: err instanceof Error ? err.message : "Failed to fetch YouTube channel branding."
+        });
+      }
+    }
+  );
+  app2.put(
+    "/api/youtube/channels/:youtubeChannelId/branding",
+    async (req, res) => {
+      const token = getYouTubeToken(req);
+      if (!token) {
+        res.status(401).json({ error: "Authorization Bearer token required." });
+        return;
+      }
+      const youtubeChannelId = String(req.params.youtubeChannelId || "").trim();
+      if (!youtubeChannelId || !/^UC[a-zA-Z0-9_-]{20,}$/.test(youtubeChannelId)) {
+        res.status(400).json({ error: "Valid YouTube Channel ID (UC...) is required." });
+        return;
+      }
+      const body = req.body;
+      const description = typeof body.description === "string" ? body.description.trim() : "";
+      const keywords = typeof body.keywords === "string" ? body.keywords.trim() : "";
+      const defaultLanguage = typeof body.defaultLanguage === "string" ? body.defaultLanguage.trim() : "";
+      const country = typeof body.country === "string" ? body.country.trim().toUpperCase() : "";
+      if (description.length > 1e3) {
+        res.status(400).json({
+          error: "YouTube channel description must be 1,000 characters or fewer."
+        });
+        return;
+      }
+      if (/[<>]/.test(description)) {
+        res.status(400).json({
+          error: 'YouTube channel description cannot contain "<" or ">" characters.'
+        });
+        return;
+      }
+      if (keywords.length > 500) {
+        res.status(400).json({
+          error: "YouTube channel keywords must be 500 characters or fewer."
+        });
+        return;
+      }
+      if (defaultLanguage && !/^[a-zA-Z]{2}(-[a-zA-Z]{2})?$/.test(defaultLanguage)) {
+        res.status(400).json({
+          error: 'Invalid default language code (use ISO-639-1 like "en" or "hi").'
+        });
+        return;
+      }
+      if (country && !/^[A-Z]{2}$/.test(country)) {
+        res.status(400).json({
+          error: 'Invalid country code (use ISO-3166-1 alpha-2 like "IN" or "US").'
+        });
+        return;
+      }
+      try {
+        const getRes = await fetch(
+          `https://www.googleapis.com/youtube/v3/channels?part=brandingSettings&id=${encodeURIComponent(
+            youtubeChannelId
+          )}`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        const getParsed = await safeParseUpstreamJson(getRes);
+        const existingItem = getParsed.data?.items?.[0];
+        if (!getParsed.ok || !existingItem?.id) {
+          res.status(getParsed.status === 200 ? 404 : getParsed.status).json({
+            error: getParsed.errorMessage || "Unable to load existing YouTube channel settings before updating."
+          });
+          return;
+        }
+        const existingChannelBranding = existingItem.brandingSettings?.channel || {};
+        const mergedChannelBranding = {
+          description,
+          keywords
+        };
+        if (typeof existingChannelBranding.unsubscribedTrailer === "string" && existingChannelBranding.unsubscribedTrailer.trim()) {
+          mergedChannelBranding.unsubscribedTrailer = existingChannelBranding.unsubscribedTrailer.trim();
+        }
+        if (typeof existingChannelBranding.trackingAnalyticsAccountId === "string" && existingChannelBranding.trackingAnalyticsAccountId.trim()) {
+          mergedChannelBranding.trackingAnalyticsAccountId = existingChannelBranding.trackingAnalyticsAccountId.trim();
+        }
+        const resolvedLanguage = defaultLanguage || (typeof existingChannelBranding.defaultLanguage === "string" ? existingChannelBranding.defaultLanguage.trim() : "");
+        if (resolvedLanguage) {
+          mergedChannelBranding.defaultLanguage = resolvedLanguage;
+        }
+        if (country) {
+          mergedChannelBranding.country = country;
+        }
+        const putRes = await fetch(
+          "https://www.googleapis.com/youtube/v3/channels?part=brandingSettings",
+          {
+            method: "PUT",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              id: youtubeChannelId,
+              brandingSettings: {
+                channel: mergedChannelBranding
+              }
+            })
+          }
+        );
+        const putParsed = await safeParseUpstreamJson(putRes);
+        if (!putParsed.ok) {
+          res.status(putParsed.status).json({
+            error: putParsed.errorMessage || "YouTube rejected the channel branding update."
+          });
+          return;
+        }
+        const updatedCh = putParsed.data?.brandingSettings?.channel || {};
+        res.json({
+          ok: true,
+          updated: {
+            description: updatedCh.description ?? description,
+            keywords: updatedCh.keywords ?? keywords,
+            defaultLanguage: updatedCh.defaultLanguage ?? defaultLanguage,
+            country: updatedCh.country ?? country,
+            unsubscribedTrailer: updatedCh.unsubscribedTrailer || "",
+            bannerImageUrl: putParsed.data?.brandingSettings?.image?.bannerExternalUrl || existingItem.brandingSettings?.image?.bannerExternalUrl || ""
+          }
+        });
+      } catch (err) {
+        res.status(500).json({
+          error: err instanceof Error ? err.message : "Failed to update YouTube channel branding."
+        });
+      }
+    }
+  );
+  app2.post("/api/ai/audit-channel", async (req, res) => {
+    try {
+      const {
+        name,
+        handle,
+        niche,
+        targetAudience,
+        brandVoice,
+        uploadSchedule,
+        keywordPillars,
+        currentDescription,
+        currentKeywords,
+        defaultLanguage,
+        country,
+        hasBanner,
+        hasTrailer,
+        videoCount,
+        subscriberCount
+      } = req.body;
+      if (!name?.trim()) {
+        res.status(400).json({ error: "Channel name is required for SEO audit." });
+        return;
+      }
+      const ai = getAiClient();
+      const prompt = `You are a YouTube channel SEO auditor. Evaluate this YouTube channel's profile and return an actionable SEO audit plus optimized copy ready to publish via YouTube Data API v3 (brandingSettings.channel).
+
+Channel Name: ${name}
+Handle: ${handle || "Not provided"}
+Niche / Positioning: ${niche || "General creator"}
+Target Audience: ${targetAudience || "YouTube viewers"}
+Brand Voice: ${brandVoice || "Clear, helpful, trustworthy"}
+Upload Schedule: ${uploadSchedule || "Regular uploads"}
+SEO Keyword Pillars: ${(keywordPillars || []).join(", ") || "None specified"}
+Current Live Description (${(currentDescription || "").length}/1000 chars): ${currentDescription || "(empty)"}
+Current Live Keywords (${(currentKeywords || "").length}/500 chars): ${currentKeywords || "(empty)"}
+Current Default Language: ${defaultLanguage || "(unset)"}
+Current Country: ${country || "(unset)"}
+Channel Banner Set: ${hasBanner ? "Yes" : "No"}
+Unsubscribed Trailer Set: ${hasTrailer ? "Yes" : "No"}
+Published Videos: ${videoCount || "Unknown"}
+Subscribers: ${subscriberCount || "Unknown"}
+
+Rules:
+- suggestedDescription MUST be <= 950 characters, contain NO "<" or ">" characters, front-load the primary topic keywords in the first 150 characters (shown in YouTube search results), mention who it helps, include upload cadence, and end with a natural subscribe/contact CTA.
+- suggestedKeywords MUST be 12 to 20 high-intent channel keyword phrases (short 1-3 word phrases, no quotes, no hashtags) whose combined space-separated quoted length is under 460 characters.
+- score MUST be an integer from 0 to 100 based strictly on real completeness and SEO strength.
+- Provide 4 to 6 concrete audit checks covering description SEO, keywords, language/country targeting, banner/trailer branding, and upload positioning.
+- Provide 3 short reminders for manual YouTube Studio updates (things the API cannot modify like banner image, @handle/links, and channel trailer).`;
+      const response = await generateContentWithFallback(ai, {
+        contents: prompt,
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              score: { type: Type.INTEGER },
+              summary: { type: Type.STRING },
+              checks: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    label: { type: Type.STRING },
+                    status: { type: Type.STRING },
+                    detail: { type: Type.STRING },
+                    fix: { type: Type.STRING }
+                  },
+                  required: ["label", "status", "detail", "fix"]
+                }
+              },
+              suggestedDescription: { type: Type.STRING },
+              suggestedKeywords: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING }
+              },
+              suggestedDefaultLanguage: { type: Type.STRING },
+              suggestedCountry: { type: Type.STRING },
+              manualStudioReminders: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING }
+              }
+            },
+            required: [
+              "score",
+              "summary",
+              "checks",
+              "suggestedDescription",
+              "suggestedKeywords",
+              "suggestedDefaultLanguage",
+              "manualStudioReminders"
+            ]
+          }
+        }
+      });
+      const rawText = response.text || "{}";
+      const parsed = JSON.parse(rawText);
+      const safeDesc = String(parsed.suggestedDescription || "").replace(/[<>]/g, "").trim().slice(0, 1e3);
+      const keywordParts = [];
+      let totalLen = 0;
+      for (const kw of parsed.suggestedKeywords || []) {
+        const clean = String(kw || "").replace(/["'<>#]/g, "").trim();
+        if (!clean) continue;
+        const formatted = /\s/.test(clean) ? `"${clean}"` : clean;
+        const nextLen = totalLen === 0 ? formatted.length : totalLen + 1 + formatted.length;
+        if (nextLen <= 500) {
+          keywordParts.push(formatted);
+          totalLen = nextLen;
+        }
+      }
+      const rawLang = String(parsed.suggestedDefaultLanguage || "").trim();
+      const rawCountry = String(parsed.suggestedCountry || "").trim().toUpperCase();
+      res.json({
+        score: Math.max(0, Math.min(100, Math.round(Number(parsed.score) || 0))),
+        summary: String(parsed.summary || ""),
+        checks: Array.isArray(parsed.checks) ? parsed.checks.map((c) => ({
+          label: String(c.label || ""),
+          status: c.status === "pass" || c.status === "fail" ? c.status : "warn",
+          detail: String(c.detail || ""),
+          fix: String(c.fix || "")
+        })) : [],
+        suggestedDescription: safeDesc,
+        suggestedKeywords: keywordParts.join(" "),
+        suggestedDefaultLanguage: /^[a-zA-Z]{2}(-[a-zA-Z]{2})?$/.test(rawLang) ? rawLang : "en",
+        suggestedCountry: /^[A-Z]{2}$/.test(rawCountry) ? rawCountry : "",
+        manualStudioReminders: Array.isArray(parsed.manualStudioReminders) ? parsed.manualStudioReminders.slice(0, 5).map(String) : []
+      });
+    } catch (err) {
+      const formatted = formatGeminiError(err);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
   app2.use("/api", (_req, res) => {
     res.status(404).json({ error: "API endpoint not found." });
   });
