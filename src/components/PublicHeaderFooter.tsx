@@ -68,10 +68,10 @@ export const PublicHeader: React.FC<PublicHeaderProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => onNavigate('home', 'oauth-scope')}
+            onClick={() => onNavigate('home', 'faq')}
             className="shrink-0 whitespace-nowrap transition-colors duration-150 hover:text-orange-600"
           >
-            Data Access
+            FAQ
           </button>
           <button
             type="button"
@@ -145,10 +145,10 @@ export const PublicHeader: React.FC<PublicHeaderProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => handleMobileNav('home', 'oauth-scope')}
+              onClick={() => handleMobileNav('home', 'faq')}
               className="flex min-h-[44px] items-center rounded-xl px-3 text-left transition-colors hover:bg-blue-50 hover:text-blue-700"
             >
-              Data Access
+              FAQ
             </button>
             <button
               type="button"
