@@ -386,58 +386,92 @@ export const connectDifferentGoogleAccount = async (): Promise<{
 };
 
 export const trySilentYouTubeAuth = async (
-  email?: string | null
+  _email?: string | null
 ): Promise<string | null> => {
-  if (cachedAccessToken) return cachedAccessToken;
+  // GIS initTokenClient({ prompt: 'none' }) still opens display=popup,
+  // which browsers and embedded iframes block outside a direct user click.
+  // Only return an already-granted in-memory token here; interactive flows
+  // trigger an explicit user-initiated popup instead.
+  return cachedAccessToken;
+};
+
+export const COMMENT_SCOPE = 'https://www.googleapis.com/auth/youtube.force-ssl';
+
+let cachedCommentToken: string | null = null;
+
+export const getCommentAccessToken = (): string | null => {
+  return cachedCommentToken;
+};
+
+/**
+ * Requests the YouTube comment permission (youtube.force-ssl) incrementally
+ * only when a user posts a comment and their base token lacks that scope.
+ * Keeps primary sign-in scopes untouched so existing verified OAuth stays clean.
+ */
+export const requestYouTubeCommentToken = async (
+  loginHint?: string | null
+): Promise<string> => {
   const clientId = (firebaseConfig as { oAuthClientId?: string }).oAuthClientId;
-  if (!clientId || typeof window === 'undefined') return null;
+  if (!clientId) {
+    throw new Error('OAuth Client ID is missing in Firebase configuration.');
+  }
+  await loadGoogleIdentityServices();
+  const oauth2 = window.google?.accounts?.oauth2;
+  if (!oauth2?.initTokenClient) {
+    throw new Error('Google OAuth token client unavailable.');
+  }
 
-  try {
-    await loadGoogleIdentityServices();
-    const oauth2 = window.google?.accounts?.oauth2;
-    if (!oauth2?.initTokenClient) return null;
+  const hintEmail = loginHint?.trim() || auth.currentUser?.email?.trim() || undefined;
 
-    const hint = email?.trim() || auth.currentUser?.email?.trim() || undefined;
-    const token = await new Promise<string | null>((resolve) => {
-      let settled = false;
-      const done = (val: string | null) => {
-        if (settled) return;
-        settled = true;
-        window.clearTimeout(timer);
-        resolve(val);
-      };
-      const timer = window.setTimeout(() => done(null), 2500);
+  const token = await new Promise<string>((resolve, reject) => {
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      fn();
+    };
 
-      try {
-        const client = oauth2.initTokenClient({
-          client_id: clientId,
-          scope: SCOPES.join(' '),
-          prompt: 'none',
-          ...(hint ? { login_hint: hint } : {}),
-          callback: (resp) => {
-            if (resp.access_token) {
-              done(resp.access_token);
-            } else {
-              done(null);
-            }
-          },
-          error_callback: () => done(null),
-        });
-        client.requestAccessToken({ prompt: 'none', ...(hint ? { hint } : {}) });
-      } catch {
-        done(null);
-      }
+    const client = oauth2.initTokenClient({
+      client_id: clientId,
+      scope: `${SCOPES.join(' ')} ${COMMENT_SCOPE}`,
+      prompt: 'consent',
+      ...(hintEmail ? { login_hint: hintEmail } : {}),
+      include_granted_scopes: true,
+      callback: (resp) => {
+        if (resp.error || !resp.access_token) {
+          finish(() =>
+            reject(
+              new Error(
+                resp.error_description ||
+                  'Comment permission was not granted. You can still copy the comment and paste it in YouTube Studio.'
+              )
+            )
+          );
+          return;
+        }
+        finish(() => resolve(resp.access_token as string));
+      },
+      error_callback: (err) => {
+        finish(() =>
+          reject(
+            new Error(
+              err?.message ||
+                'Permission popup was closed before granting comment access.'
+            )
+          )
+        );
+      },
     });
 
-    if (token) {
-      cachedAccessToken = token;
-      registerToken(token);
-      return token;
-    }
-  } catch {
-    // Silent best-effort only
-  }
-  return null;
+    client.requestAccessToken({
+      prompt: 'consent',
+      ...(hintEmail ? { hint: hintEmail } : {}),
+    });
+  });
+
+  cachedCommentToken = token;
+  registerToken(token);
+  return token;
 };
 
 export const getAccessToken = (): string | null => {
@@ -447,6 +481,8 @@ export const getAccessToken = (): string | null => {
 export const logout = async (): Promise<void> => {
   await auth.signOut();
   cachedAccessToken = null;
+  cachedCommentToken = null;
   sessionTokens.clear();
   channelTokenMap.clear();
 };
+

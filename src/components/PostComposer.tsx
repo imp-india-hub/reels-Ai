@@ -1,13 +1,17 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Check,
   CheckCircle2,
+  Clock,
   Copy,
   ExternalLink,
   Globe,
   Image as ImageIcon,
+  ListVideo,
+  MessageSquarePlus,
   Plus,
+  RefreshCw,
   Save,
   Trash2,
   UploadCloud,
@@ -35,6 +39,27 @@ import {
 import { renderThumbnailToJpegBlob, ThumbnailPreview } from './ThumbnailPreview';
 import { ConfirmActionModal } from './ConfirmActionModal';
 import { safeFetchJson, uploadThumbnailWithFormatFallback } from '../lib/api';
+import {
+  buildPresetDateTime,
+  formatInTimeZone,
+  formatRelativeTimeFromNow,
+  getLocalTimeZone,
+  getTimeZoneOffsetLabel,
+  getTimeZoneOptions,
+  zonedDateTimeToIso,
+} from '../lib/timezone';
+import {
+  getCommentAccessToken,
+  requestYouTubeCommentToken,
+} from '../lib/youtubeAuth';
+
+interface YouTubePlaylistOption {
+  id: string;
+  title: string;
+  itemCount: number;
+  privacyStatus: string;
+  thumbnailUrl?: string;
+}
 
 interface PostComposerProps {
   channel: YouTubeChannel;
@@ -86,9 +111,95 @@ export const PostComposer: React.FC<PostComposerProps> = ({
   const [liveBusy, setLiveBusy] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
 
+  // Playlists & Pinned Comment Automation
+  const [playlists, setPlaylists] = useState<YouTubePlaylistOption[]>([]);
+  const [playlistsLoading, setPlaylistsLoading] = useState(false);
+  const [playlistsError, setPlaylistsError] = useState<string | null>(null);
+  const [addingToPlaylist, setAddingToPlaylist] = useState(false);
+  const [postingComment, setPostingComment] = useState(false);
+
   const [trendSummary, setTrendSummary] = useState<string>('');
   const [trendSuggestions, setTrendSuggestions] = useState<TrendTagSuggestion[]>([]);
   const [groundingSources, setGroundingSources] = useState<GroundingSource[]>([]);
+
+  const browserTimeZone = useMemo(() => getLocalTimeZone(), []);
+  const activeTimeZone = selectedPost?.scheduledTimezone || browserTimeZone;
+  const timeZoneOptions = useMemo(
+    () => getTimeZoneOptions(activeTimeZone),
+    [activeTimeZone]
+  );
+
+  const scheduleInfo = useMemo(() => {
+    if (!selectedPost?.scheduledFor) {
+      return {
+        isoUtc: null as string | null,
+        selectedLabel: '',
+        utcLabel: '',
+        browserLabel: '',
+        relativeLabel: '',
+        isPast: false,
+        offsetLabel: getTimeZoneOffsetLabel(activeTimeZone),
+      };
+    }
+    const isoUtc = zonedDateTimeToIso(selectedPost.scheduledFor, activeTimeZone);
+    if (!isoUtc) {
+      return {
+        isoUtc: null,
+        selectedLabel: 'Invalid date/time',
+        utcLabel: '',
+        browserLabel: '',
+        relativeLabel: '',
+        isPast: false,
+        offsetLabel: getTimeZoneOffsetLabel(activeTimeZone),
+      };
+    }
+    const targetDate = new Date(isoUtc);
+    return {
+      isoUtc,
+      selectedLabel: formatInTimeZone(isoUtc, activeTimeZone),
+      utcLabel: formatInTimeZone(isoUtc, 'UTC'),
+      browserLabel: formatInTimeZone(isoUtc, browserTimeZone),
+      relativeLabel: formatRelativeTimeFromNow(isoUtc),
+      isPast: targetDate.getTime() <= Date.now(),
+      offsetLabel: getTimeZoneOffsetLabel(activeTimeZone, targetDate),
+    };
+  }, [selectedPost?.scheduledFor, activeTimeZone, browserTimeZone]);
+
+  const loadPlaylists = useCallback(async () => {
+    if (!accessToken) {
+      setPlaylists([]);
+      setPlaylistsError(null);
+      return;
+    }
+    setPlaylistsLoading(true);
+    setPlaylistsError(null);
+    try {
+      const qs = channel.youtubeChannelId
+        ? `?channelId=${encodeURIComponent(channel.youtubeChannelId)}`
+        : '';
+      const data = await safeFetchJson<{ playlists?: YouTubePlaylistOption[] }>(
+        `/api/youtube/playlists${qs}`,
+        {
+          headers: { 'X-YouTube-Token': accessToken },
+        }
+      );
+      setPlaylists(Array.isArray(data.playlists) ? data.playlists : []);
+    } catch (err) {
+      setPlaylistsError(
+        err instanceof Error ? err.message : 'Unable to load YouTube playlists.'
+      );
+    } finally {
+      setPlaylistsLoading(false);
+    }
+  }, [accessToken, channel.youtubeChannelId]);
+
+  useEffect(() => {
+    if (accessToken) {
+      void loadPlaylists();
+    } else {
+      setPlaylists([]);
+    }
+  }, [accessToken, channel.youtubeChannelId, loadPlaylists]);
 
   const copyText = async (id: string, text: string) => {
     try {
@@ -286,6 +397,127 @@ export const PostComposer: React.FC<PostComposerProps> = ({
     }
   };
 
+  const postEngagementComment = async (
+    youtubeVideoId: string,
+    text: string
+  ): Promise<{ commentId: string }> => {
+    const cleanText = text.trim();
+    if (!cleanText) {
+      throw new Error('Add a Pinned Engagement Comment first.');
+    }
+    const tokenToTry = getCommentAccessToken() || accessToken;
+    if (!tokenToTry) {
+      throw new Error('Sign in with YouTube to post a comment.');
+    }
+
+    const doRequest = (token: string) =>
+      safeFetchJson<{ commentId?: string }>(
+        `/api/youtube/videos/${encodeURIComponent(youtubeVideoId)}/comment`,
+        {
+          method: 'POST',
+          headers: {
+            'X-YouTube-Token': token,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ text: cleanText }),
+        }
+      );
+
+    try {
+      const res = await doRequest(tokenToTry);
+      return { commentId: res.commentId || 'posted' };
+    } catch (err) {
+      const apiErr = err as Error & { data?: { needsCommentScope?: boolean } | null };
+      if (apiErr?.data?.needsCommentScope) {
+        // Incrementally ask for youtube.force-ssl only when required
+        const elevatedToken = await requestYouTubeCommentToken();
+        const retryRes = await doRequest(elevatedToken);
+        return { commentId: retryRes.commentId || 'posted' };
+      }
+      throw err;
+    }
+  };
+
+  const handleManualPostComment = async () => {
+    if (!selectedPost.youtubeVideoId) {
+      setErrorMsg('Upload or link this video on YouTube before posting a comment.');
+      return;
+    }
+    if (!selectedPost.pinnedComment.trim()) {
+      setErrorMsg('Enter your engagement comment text first.');
+      return;
+    }
+    if (!accessToken) {
+      setErrorMsg('Connect your YouTube account first to post a comment.');
+      return;
+    }
+    setPostingComment(true);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      const { commentId } = await postEngagementComment(
+        selectedPost.youtubeVideoId,
+        selectedPost.pinnedComment
+      );
+      await onSavePost({ ...selectedPost, postedCommentId: commentId });
+      setSuccessMsg(
+        'Comment posted on YouTube! Click "Pin in YT Studio" to pin it to the top in one click.'
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Unable to post comment to YouTube.'
+      );
+    } finally {
+      setPostingComment(false);
+    }
+  };
+
+  const handleManualAddToPlaylist = async () => {
+    if (!selectedPost.youtubeVideoId) {
+      setErrorMsg('Upload or link this video on YouTube first.');
+      return;
+    }
+    if (!selectedPost.playlistId) {
+      setErrorMsg('Choose a YouTube playlist first.');
+      return;
+    }
+    if (!accessToken) {
+      setErrorMsg('Connect your YouTube account first.');
+      return;
+    }
+    setAddingToPlaylist(true);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      const result = await safeFetchJson<{ alreadyPresent?: boolean }>(
+        '/api/youtube/playlists/add-video',
+        {
+          method: 'POST',
+          headers: {
+            'X-YouTube-Token': accessToken,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            playlistId: selectedPost.playlistId,
+            youtubeVideoId: selectedPost.youtubeVideoId,
+          }),
+        }
+      );
+      const label = selectedPost.playlistTitle || 'selected playlist';
+      setSuccessMsg(
+        result.alreadyPresent
+          ? `Video is already inside "${label}".`
+          : `Video added to playlist "${label}".`
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Unable to add video to playlist.'
+      );
+    } finally {
+      setAddingToPlaylist(false);
+    }
+  };
+
   const executeConfirmedLiveAction = async () => {
     if (!pendingAction) return;
     if (!accessToken) {
@@ -309,10 +541,14 @@ export const PostComposer: React.FC<PostComposerProps> = ({
     try {
       if (pendingAction.type === 'publish_video') {
         if (!videoFile) throw new Error('Select a video file to upload first.');
-        const publishAt =
-          privacyStatus === 'private' && selectedPost.status === 'scheduled'
-            ? selectedPost.scheduledFor
-            : undefined;
+        const isScheduling =
+          privacyStatus === 'private' && selectedPost.status === 'scheduled';
+        const publishAtIso = isScheduling ? scheduleInfo.isoUtc || undefined : undefined;
+        if (isScheduling && (!publishAtIso || scheduleInfo.isPast)) {
+          throw new Error(
+            'Scheduled publish date & time must be in the future. Check your timezone and update the slot before uploading.'
+          );
+        }
 
         setUploadProgress(0);
         const { uploadUrl } = await safeFetchJson<{ uploadUrl: string }>(
@@ -328,7 +564,7 @@ export const PostComposer: React.FC<PostComposerProps> = ({
               description: fullCompiledDescription,
               tags: selectedPost.tags,
               privacyStatus,
-              publishAt,
+              publishAt: publishAtIso,
               format: selectedPost.format,
               contentType: videoFile.type || 'video/mp4',
               contentLength: videoFile.size,
@@ -367,7 +603,9 @@ export const PostComposer: React.FC<PostComposerProps> = ({
           throw new Error('Upload completed without receiving a YouTube Video ID.');
         }
 
-        let thumbResultMsg = '';
+        const warnings: string[] = [];
+        const extras: string[] = [];
+
         if (alsoUploadThumbnail) {
           try {
             const uploadedRatio = await uploadThumbnailWithFormatFallback(
@@ -376,10 +614,10 @@ export const PostComposer: React.FC<PostComposerProps> = ({
               selectedPost.format,
               (fmt) => renderThumbnailToJpegBlob(selectedPost.thumbnail, fmt)
             );
-            thumbResultMsg = ` + ${uploadedRatio} thumbnail`;
+            extras.push(`${uploadedRatio} thumbnail`);
           } catch (thumbErr) {
-            setErrorMsg(
-              `Video uploaded (ID: ${newVideoId}), but thumbnail upload reported: ${
+            warnings.push(
+              `Thumbnail: ${
                 thumbErr instanceof Error
                   ? thumbErr.message
                   : 'channel verification may be required'
@@ -388,10 +626,76 @@ export const PostComposer: React.FC<PostComposerProps> = ({
           }
         }
 
+        // Auto-add uploaded video to selected playlist
+        if (selectedPost.autoAddToPlaylist && selectedPost.playlistId) {
+          try {
+            const plRes = await safeFetchJson<{ alreadyPresent?: boolean }>(
+              '/api/youtube/playlists/add-video',
+              {
+                method: 'POST',
+                headers: {
+                  'X-YouTube-Token': accessToken,
+                  'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                  playlistId: selectedPost.playlistId,
+                  youtubeVideoId: newVideoId,
+                }),
+              }
+            );
+            extras.push(
+              plRes.alreadyPresent
+                ? `already in "${selectedPost.playlistTitle || 'playlist'}"`
+                : `added to "${selectedPost.playlistTitle || 'playlist'}"`
+            );
+          } catch (plErr) {
+            warnings.push(
+              `Playlist: ${
+                plErr instanceof Error ? plErr.message : 'could not add to playlist'
+              }`
+            );
+          }
+        }
+
+        // Auto-post top-level engagement comment (can be pinned in 1 click in YT Studio)
+        let postedCommentId = selectedPost.postedCommentId;
+        if (selectedPost.autoPostComment && selectedPost.pinnedComment.trim()) {
+          if (privacyStatus === 'private') {
+            warnings.push(
+              'Comment skipped because YouTube blocks comments on Private/Scheduled videos until they go Public or Unlisted — use "Post Comment Now" once live.'
+            );
+          } else {
+            try {
+              const commentRes = await postEngagementComment(
+                newVideoId,
+                selectedPost.pinnedComment
+              );
+              postedCommentId = commentRes.commentId || 'posted';
+              extras.push('engagement comment posted');
+            } catch (commentErr) {
+              warnings.push(
+                `Comment: ${
+                  commentErr instanceof Error
+                    ? commentErr.message
+                    : 'could not auto-post comment'
+                }`
+              );
+            }
+          }
+        }
+
+        if (warnings.length > 0) {
+          setErrorMsg(
+            `Video uploaded (ID: ${newVideoId}), with notes: ${warnings.join(' · ')}`
+          );
+        }
+
         await onSavePost({
           ...selectedPost,
           youtubeVideoId: newVideoId,
           privacyStatus,
+          postedCommentId,
+          scheduledTimezone: activeTimeZone,
           status:
             privacyStatus === 'public'
               ? 'published'
@@ -400,7 +704,8 @@ export const PostComposer: React.FC<PostComposerProps> = ({
                 : 'draft',
         });
         setVideoFile(null);
-        setSuccessMsg(`Uploaded to YouTube (Video ID: ${newVideoId}${thumbResultMsg}).`);
+        const extraSummary = extras.length > 0 ? ` + ${extras.join(' + ')}` : '';
+        setSuccessMsg(`Uploaded to YouTube (Video ID: ${newVideoId}${extraSummary}).`);
       } else if (pendingAction.type === 'update_metadata') {
         if (!selectedPost.youtubeVideoId) throw new Error('Missing YouTube Video ID.');
         await safeFetchJson(
@@ -631,7 +936,7 @@ export const PostComposer: React.FC<PostComposerProps> = ({
           `Title: ${selectedPost.title}`,
           `Privacy: ${privacyStatus}${
             privacyStatus === 'private' && selectedPost.status === 'scheduled'
-              ? ` · Scheduled for ${selectedPost.scheduledFor}`
+              ? ` · Scheduled for ${scheduleInfo.selectedLabel} (${scheduleInfo.utcLabel})`
               : ''
           }`,
           `Tags: ${selectedPost.tags.length} tags (${tagCharCount} chars)`,
@@ -640,6 +945,14 @@ export const PostComposer: React.FC<PostComposerProps> = ({
               ? 'Custom 9:16 cover thumbnail (with 16:9 fallback) will be uploaded automatically'
               : 'Custom 1280×720 thumbnail will also be uploaded'
             : 'No custom thumbnail uploaded yet',
+          selectedPost.autoAddToPlaylist && selectedPost.playlistId
+            ? `Playlist: Auto-add to "${selectedPost.playlistTitle || selectedPost.playlistId}"`
+            : 'Playlist: Not auto-added',
+          selectedPost.autoPostComment && selectedPost.pinnedComment.trim()
+            ? privacyStatus === 'private'
+              ? 'Comment: Skipped while Private/Scheduled (post once live)'
+              : 'Comment: Auto-post top-level engagement comment'
+            : 'Comment: Not auto-posted',
         ],
         confirmLabel: isShort ? 'Confirm & Upload Short' : 'Confirm & Upload Video',
         danger: false,
@@ -937,40 +1250,174 @@ export const PostComposer: React.FC<PostComposerProps> = ({
               )}
             </div>
 
-            <div className="grid grid-cols-1 gap-4 border-t border-slate-100 pt-4 sm:grid-cols-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-700">Format</label>
-                <select
-                  value={selectedPost.format}
-                  onChange={(e) => handleFormatChange(e.target.value as VideoFormat)}
-                  className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-900 focus:border-slate-400 focus:bg-white focus:outline-none"
-                >
-                  <option value="long_form">16:9 Video (Long-form)</option>
-                  <option value="short">9:16 YouTube Short (≤60s)</option>
-                </select>
+            <div className="space-y-3 border-t border-slate-100 pt-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">Format</label>
+                  <select
+                    value={selectedPost.format}
+                    onChange={(e) => handleFormatChange(e.target.value as VideoFormat)}
+                    className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-900 focus:border-slate-400 focus:bg-white focus:outline-none"
+                  >
+                    <option value="long_form">16:9 Video (Long-form)</option>
+                    <option value="short">9:16 YouTube Short (≤60s)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">Status</label>
+                  <select
+                    value={selectedPost.status}
+                    onChange={(e) => updateField('status', e.target.value as VideoStatus)}
+                    className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-900 focus:border-slate-400 focus:bg-white focus:outline-none"
+                  >
+                    <option value="draft">Draft</option>
+                    <option value="scheduled">Scheduled</option>
+                    <option value="published">Published</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Publish Date &amp; Time
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={selectedPost.scheduledFor}
+                    onChange={(e) =>
+                      onSavePost({
+                        ...selectedPost,
+                        scheduledFor: e.target.value,
+                        scheduledTimezone: activeTimeZone,
+                      })
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs text-slate-900 focus:border-slate-400 focus:bg-white focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Schedule Timezone
+                  </label>
+                  <select
+                    value={activeTimeZone}
+                    onChange={(e) =>
+                      updateField('scheduledTimezone', e.target.value)
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-900 focus:border-slate-400 focus:bg-white focus:outline-none"
+                  >
+                    {timeZoneOptions.map((tz) => (
+                      <option key={tz.value} value={tz.value}>
+                        {tz.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700">Status</label>
-                <select
-                  value={selectedPost.status}
-                  onChange={(e) => updateField('status', e.target.value as VideoStatus)}
-                  className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-900 focus:border-slate-400 focus:bg-white focus:outline-none"
-                >
-                  <option value="draft">Draft</option>
-                  <option value="scheduled">Scheduled</option>
-                  <option value="published">Published</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700">
-                  Publish Date &amp; Time
-                </label>
-                <input
-                  type="datetime-local"
-                  value={selectedPost.scheduledFor}
-                  onChange={(e) => updateField('scheduledFor', e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs text-slate-900 focus:border-slate-400 focus:bg-white focus:outline-none"
-                />
+
+              {/* Timezone clarity & quick presets */}
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                    <Clock className="h-3.5 w-3.5 text-slate-500" />
+                    <span>
+                      Schedule Clarity ({scheduleInfo.offsetLabel})
+                    </span>
+                    {scheduleInfo.relativeLabel && (
+                      <span
+                        className={`font-mono text-[11px] font-medium ${
+                          scheduleInfo.isPast && selectedPost.status === 'scheduled'
+                            ? 'text-red-600'
+                            : 'text-emerald-700'
+                        }`}
+                      >
+                        · {scheduleInfo.relativeLabel}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onSavePost({
+                          ...selectedPost,
+                          status: 'scheduled',
+                          scheduledTimezone: activeTimeZone,
+                          scheduledFor: buildPresetDateTime('plus2h', activeTimeZone),
+                        })
+                      }
+                      className="rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                    >
+                      +2 Hours
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onSavePost({
+                          ...selectedPost,
+                          status: 'scheduled',
+                          scheduledTimezone: activeTimeZone,
+                          scheduledFor: buildPresetDateTime('tomorrow_18', activeTimeZone),
+                        })
+                      }
+                      className="rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                    >
+                      Tomorrow 6 PM
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onSavePost({
+                          ...selectedPost,
+                          status: 'scheduled',
+                          scheduledTimezone: activeTimeZone,
+                          scheduledFor: buildPresetDateTime('next_sat_11', activeTimeZone),
+                        })
+                      }
+                      className="rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                    >
+                      Next Sat 11 AM
+                    </button>
+                  </div>
+                </div>
+
+                {scheduleInfo.isoUtc && (
+                  <div className="grid grid-cols-1 gap-2 border-t border-slate-200/80 pt-2 text-[11px] sm:grid-cols-2">
+                    <div>
+                      <span className="text-slate-500">Selected timezone: </span>
+                      <span className="font-mono font-medium text-slate-900">
+                        {scheduleInfo.selectedLabel}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500">Sent to YouTube (UTC): </span>
+                      <span className="font-mono font-medium text-slate-900">
+                        {scheduleInfo.utcLabel}
+                      </span>
+                    </div>
+                    {activeTimeZone !== browserTimeZone && (
+                      <div className="sm:col-span-2">
+                        <span className="text-slate-500">
+                          Your browser time ({browserTimeZone}):{' '}
+                        </span>
+                        <span className="font-mono font-medium text-slate-900">
+                          {scheduleInfo.browserLabel}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {selectedPost.status === 'scheduled' && scheduleInfo.isPast && (
+                  <p className="text-[11px] font-medium text-red-600">
+                    This scheduled time is in the past. Pick a future date/time before uploading to YouTube.
+                  </p>
+                )}
+                {selectedPost.status === 'scheduled' &&
+                  !selectedPost.youtubeVideoId &&
+                  privacyStatus !== 'private' && (
+                    <p className="text-[11px] font-medium text-amber-700">
+                      YouTube only honors scheduled publish times when Visibility is set to{' '}
+                      <strong>Private (or Scheduled)</strong>.
+                    </p>
+                  )}
               </div>
             </div>
           </section>
@@ -1140,9 +1587,17 @@ export const PostComposer: React.FC<PostComposerProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700">
-                  Pinned Engagement Comment
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Pinned Engagement Comment
+                  </label>
+                  {selectedPost.postedCommentId && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
+                      <CheckCircle2 className="h-3 w-3" />
+                      <span>Posted</span>
+                    </span>
+                  )}
+                </div>
                 <textarea
                   rows={3}
                   value={selectedPost.pinnedComment}
@@ -1154,6 +1609,48 @@ export const PostComposer: React.FC<PostComposerProps> = ({
                   }
                   className="mt-2 w-full rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 focus:border-slate-400 focus:bg-white focus:outline-none"
                 />
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => copyText('pinned-comment', selectedPost.pinnedComment)}
+                    disabled={!selectedPost.pinnedComment.trim()}
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    {copiedId === 'pinned-comment' ? (
+                      <Check className="h-3 w-3 text-emerald-600" />
+                    ) : (
+                      <Copy className="h-3 w-3" />
+                    )}
+                    <span>{copiedId === 'pinned-comment' ? 'Copied' : 'Copy'}</span>
+                  </button>
+                  {selectedPost.youtubeVideoId && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={postingComment || !selectedPost.pinnedComment.trim()}
+                        onClick={() => void handleManualPostComment()}
+                        className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                      >
+                        <MessageSquarePlus className="h-3 w-3" />
+                        <span>
+                          {postingComment ? 'Posting...' : 'Post Comment Now'}
+                        </span>
+                      </button>
+                      <a
+                        href={`https://studio.youtube.com/video/${selectedPost.youtubeVideoId}/comments`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-red-600 hover:text-red-700"
+                      >
+                        <span>Pin in YT Studio</span>
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </>
+                  )}
+                </div>
+                <p className="mt-1.5 text-[11px] text-slate-500">
+                  Posts as a top-level comment via YouTube API; pinning itself takes 1 click in YouTube Studio Comments.
+                </p>
               </div>
             </div>
           </section>
@@ -1184,6 +1681,120 @@ export const PostComposer: React.FC<PostComposerProps> = ({
                   <span>YT Studio</span>
                   <ExternalLink className="h-3 w-3" />
                 </a>
+              )}
+            </div>
+
+            {/* Auto-add to Playlist & Comment Automation */}
+            <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                  <ListVideo className="h-3.5 w-3.5 text-slate-600" />
+                  <span>Playlist &amp; Comment Automation</span>
+                </span>
+                {accessToken && (
+                  <button
+                    type="button"
+                    onClick={() => void loadPlaylists()}
+                    disabled={playlistsLoading}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 hover:text-slate-900 disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`h-3 w-3 ${playlistsLoading ? 'animate-spin' : ''}`}
+                    />
+                    <span>{playlistsLoading ? 'Loading...' : 'Refresh'}</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <select
+                  aria-label="Select YouTube playlist"
+                  value={selectedPost.playlistId || ''}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    const match = playlists.find((p) => p.id === nextId);
+                    onSavePost({
+                      ...selectedPost,
+                      playlistId: nextId || undefined,
+                      playlistTitle: match?.title || undefined,
+                      autoAddToPlaylist: nextId ? selectedPost.autoAddToPlaylist ?? true : false,
+                    });
+                  }}
+                  className="flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-slate-400 focus:outline-none"
+                >
+                  <option value="">
+                    {accessToken
+                      ? playlistsLoading
+                        ? 'Loading channel playlists...'
+                        : playlists.length === 0
+                          ? 'No playlists found on channel'
+                          : 'None (do not assign playlist)'
+                      : 'Connect YouTube to load playlists'}
+                  </option>
+                  {selectedPost.playlistId &&
+                    !playlists.some((p) => p.id === selectedPost.playlistId) && (
+                      <option value={selectedPost.playlistId}>
+                        {selectedPost.playlistTitle || selectedPost.playlistId} (saved)
+                      </option>
+                    )}
+                  {playlists.map((pl) => (
+                    <option key={pl.id} value={pl.id}>
+                      {pl.title} ({pl.itemCount} videos · {pl.privacyStatus})
+                    </option>
+                  ))}
+                </select>
+                {selectedPost.youtubeVideoId && selectedPost.playlistId && (
+                  <button
+                    type="button"
+                    disabled={addingToPlaylist || !accessToken}
+                    onClick={() => void handleManualAddToPlaylist()}
+                    className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>{addingToPlaylist ? 'Adding...' : 'Add Now'}</span>
+                  </button>
+                )}
+              </div>
+
+              {playlistsError && (
+                <p className="text-[11px] text-red-600">{playlistsError}</p>
+              )}
+
+              {!selectedPost.youtubeVideoId && (
+                <div className="space-y-1.5 pt-1">
+                  <label className="flex items-start gap-2 text-xs text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(selectedPost.autoAddToPlaylist && selectedPost.playlistId)}
+                      disabled={!selectedPost.playlistId}
+                      onChange={(e) =>
+                        updateField('autoAddToPlaylist', e.target.checked)
+                      }
+                      className="mt-0.5 rounded border-slate-300 accent-red-600"
+                    />
+                    <span className={!selectedPost.playlistId ? 'text-slate-400' : ''}>
+                      Auto-add video to selected playlist after upload
+                    </span>
+                  </label>
+                  <label className="flex items-start gap-2 text-xs text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(
+                        selectedPost.autoPostComment && selectedPost.pinnedComment.trim()
+                      )}
+                      disabled={!selectedPost.pinnedComment.trim()}
+                      onChange={(e) =>
+                        updateField('autoPostComment', e.target.checked)
+                      }
+                      className="mt-0.5 rounded border-slate-300 accent-red-600"
+                    />
+                    <span
+                      className={!selectedPost.pinnedComment.trim() ? 'text-slate-400' : ''}
+                    >
+                      Auto-post engagement comment after upload (Public / Unlisted)
+                    </span>
+                  </label>
+                </div>
               )}
             </div>
 

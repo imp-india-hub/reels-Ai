@@ -124,7 +124,13 @@ export async function safeFetchJson<T = unknown>(
       appSessionToken = null;
       unauthorizedHandler?.();
     }
-    throw new Error(errMsg);
+    const apiError = new Error(errMsg) as Error & {
+      status?: number;
+      data?: Record<string, unknown> | null;
+    };
+    apiError.status = res.status;
+    apiError.data = (parsed as Record<string, unknown> | null) || null;
+    throw apiError;
   }
 
   return (parsed ?? {}) as T;

@@ -300,7 +300,11 @@ export const OverviewQueue: React.FC<OverviewQueueProps> = ({
                 {filteredPosts.map((post) => {
                   const tagChars = post.tags.join(',').length;
                   const formattedDate = post.scheduledFor
-                    ? post.scheduledFor.replace('T', ' ')
+                    ? `${post.scheduledFor.replace('T', ' ')}${
+                        post.scheduledTimezone
+                          ? ` (${post.scheduledTimezone.split('/').pop()?.replace(/_/g, ' ') || post.scheduledTimezone})`
+                          : ''
+                      }`
                     : 'Unscheduled';
 
                   return (

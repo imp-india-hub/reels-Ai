@@ -400,13 +400,6 @@ export default function App() {
         setAuthUser(user);
         setAccessToken(null);
         setFirebaseAuthReady(true);
-        if (user) {
-          void trySilentYouTubeAuth(user.email).then((silentToken) => {
-            if (!active || !silentToken) return;
-            setAccessToken(silentToken);
-            void syncLiveYouTubeChannels(silentToken);
-          });
-        }
       }
     );
     return () => {

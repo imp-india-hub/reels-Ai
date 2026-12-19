@@ -411,16 +411,19 @@ async function sendEnquiryNotificationEmail(enquiry) {
       const smtpHost = stripHeaderNewlines(process.env.SMTP_HOST?.trim() || "smtp.gmail.com");
       const parsedPort = Number(process.env.SMTP_PORT?.trim() || "465");
       const smtpPort = Number.isFinite(parsedPort) && parsedPort > 0 && parsedPort <= 65535 ? parsedPort : 465;
-      const fromAddress = stripHeaderNewlines(
-        process.env.CONTACT_FROM_EMAIL?.trim() || `TubeWave Studio <${smtpUser}>`
-      );
+      const rawFrom = process.env.CONTACT_FROM_EMAIL?.trim() || "";
+      const cleanSmtpUser = stripHeaderNewlines(smtpUser).replace(/[<>]/g, "");
+      const smtpUserDomain = cleanSmtpUser.split("@")[1]?.toLowerCase() || "";
+      const rawFromEmailMatch = rawFrom.match(/<([^>]+)>/)?.[1] || rawFrom;
+      const rawFromDomain = rawFromEmailMatch.split("@")[1]?.trim().toLowerCase() || "";
+      const alignedFrom = rawFrom && rawFromDomain && rawFromDomain === smtpUserDomain ? stripHeaderNewlines(rawFrom) : `TubeWave Studio <${cleanSmtpUser}>`;
       await sendViaNativeSmtp({
         host: smtpHost,
         port: smtpPort,
         user: stripHeaderNewlines(smtpUser),
         pass: smtpPass,
-        fromHeader: fromAddress,
-        envelopeFrom: stripHeaderNewlines(smtpUser).replace(/[<>]/g, ""),
+        fromHeader: alignedFrom,
+        envelopeFrom: cleanSmtpUser,
         to: targetEmail,
         replyTo: safeReplyTo,
         subject,
@@ -456,6 +459,8 @@ async function sendViaNativeSmtp(opts) {
   }
   const useImplicitTls = opts.port === 465;
   const timeoutMs = 1e4;
+  const senderDomain = opts.envelopeFrom.split("@")[1]?.replace(/[^a-zA-Z0-9.-]/g, "") || "gmail.com";
+  const ehloHost = senderDomain && senderDomain !== "gmail.com" ? senderDomain : "reels-ai-pink.vercel.app";
   let socket = useImplicitTls ? tls.connect({
     host: opts.host,
     port: opts.port,
@@ -539,7 +544,7 @@ async function sendViaNativeSmtp(opts) {
     if (greeting.code !== 220) {
       throw new Error(`SMTP greeting rejected (${greeting.code})`);
     }
-    await io.sendCommand("EHLO tubewave.local", [250]);
+    await io.sendCommand(`EHLO ${ehloHost}`, [250]);
     if (!useImplicitTls) {
       await io.sendCommand("STARTTLS", [220]);
       socket.removeAllListeners("data");
@@ -558,7 +563,7 @@ async function sendViaNativeSmtp(opts) {
       });
       socket = upgraded;
       io = createReader(socket);
-      await io.sendCommand("EHLO tubewave.local", [250]);
+      await io.sendCommand(`EHLO ${ehloHost}`, [250]);
     }
     await io.sendCommand("AUTH LOGIN", [334]);
     await io.sendCommand(Buffer.from(opts.user, "utf-8").toString("base64"), [334]);
@@ -567,7 +572,7 @@ async function sendViaNativeSmtp(opts) {
     await io.sendCommand(`RCPT TO:<${opts.to.replace(/[<>]/g, "")}>`, [250, 251]);
     await io.sendCommand("DATA", [354]);
     const boundary = `tp_${crypto.randomBytes(12).toString("hex")}`;
-    const messageId = `<${crypto.randomBytes(12).toString("hex")}@tubewave.local>`;
+    const messageId = `<${crypto.randomBytes(12).toString("hex")}@${senderDomain}>`;
     const mimePayload = [
       `Date: ${(/* @__PURE__ */ new Date()).toUTCString()}`,
       `Message-ID: ${messageId}`,
@@ -775,6 +780,36 @@ function getAiClient() {
     }
   });
 }
+function isTransientGeminiError(err) {
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.includes("503") || msg.includes("UNAVAILABLE") || msg.includes("high demand") || msg.includes("overloaded") || msg.includes("429") || msg.includes("RESOURCE_EXHAUSTED");
+}
+async function generateContentWithFallback(ai, params) {
+  const attempts = [
+    { model: "gemini-4-hydrogen", delayMs: 0 },
+    { model: "gemini-4-hydrogen", delayMs: 600 },
+    { model: "gemini-helium", delayMs: 300 },
+    { model: "gemini-3.5-flash-lite", delayMs: 300 }
+  ];
+  let lastErr;
+  for (const attempt of attempts) {
+    if (attempt.delayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, attempt.delayMs));
+    }
+    try {
+      return await ai.models.generateContent({
+        ...params,
+        model: attempt.model
+      });
+    } catch (err) {
+      lastErr = err;
+      if (!isTransientGeminiError(err)) {
+        throw err;
+      }
+    }
+  }
+  throw lastErr;
+}
 function sanitizeOwnedWorkspace(data) {
   const rawChannels = Array.isArray(data?.channels) ? data.channels : [];
   const ownedChannels = rawChannels.filter(
@@ -846,6 +881,12 @@ function formatGeminiError(err) {
     return {
       status: 429,
       message: "Gemini API rate limit or quota reached. Please wait a moment or check your billing tier in Settings > Secrets."
+    };
+  }
+  if (msg.includes("503") || msg.includes("UNAVAILABLE") || msg.includes("high demand") || msg.includes("overloaded")) {
+    return {
+      status: 503,
+      message: "The AI service is temporarily busy due to high demand. Please wait a few seconds and try again."
     };
   }
   return { status: 500, message: msg || "Unexpected AI service error" };
@@ -1248,8 +1289,7 @@ ${isShort ? `1. recommendedTitle: Ultra-punchy Shorts feed title strictly <= 50 
 9. thumbnailSubheadline: 2-3 supporting words (max 20 chars).
 10. thumbnailKicker: Short 2-word context label (max 16 chars).
 11. seoNotes: 3 concise, actionable rationales explaining the search keyword placement, 16:9 CTR curiosity gap, and retention chapter flow.`}`;
-      const response = await ai.models.generateContent({
-        model: "gemini-4-hydrogen",
+      const response = await generateContentWithFallback(ai, {
         contents: prompt,
         config: {
           responseMimeType: "application/json",
@@ -1310,8 +1350,7 @@ ${isShort ? `1. recommendedTitle: Ultra-punchy Shorts feed title strictly <= 50 
       }
       const isShort = format === "short";
       const ai = getAiClient();
-      const response = await ai.models.generateContent({
-        model: "gemini-4-hydrogen",
+      const response = await generateContentWithFallback(ai, {
         contents: `Research current high-performing ${isShort ? "YouTube Shorts (vertical under 60s)" : "16:9 YouTube search & browse"} queries, trending angles, and keyword tags for a video about "${topic}" in the "${niche || "creator"}" niche (channel: ${channelName || "YouTube Creator"}).
 
 Return a JSON object with:
@@ -1362,8 +1401,7 @@ Return a JSON object with:
       const { title, headline, subheadline, kicker, niche, format } = req.body;
       const isShort = format === "short";
       const ai = getAiClient();
-      const response = await ai.models.generateContent({
-        model: "gemini-4-hydrogen",
+      const response = await generateContentWithFallback(ai, {
         contents: `Evaluate this ${isShort ? "9:16 YouTube Short vertical cover" : "16:9 YouTube video thumbnail"} packaging for click-through rate (CTR) and mobile legibility:
 Niche: ${niche || "Creator"}
 Format: ${isShort ? "9:16 YouTube Short (1080x1920 vertical safe zone)" : "16:9 Landscape Video (1280x720)"}
@@ -1540,8 +1578,7 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
         }
       ];
       const toolConfig = { includeServerSideToolInvocations: true };
-      const response1 = await ai.models.generateContent({
-        model: "gemini-4-hydrogen",
+      const response1 = await generateContentWithFallback(ai, {
         contents: conversationContents,
         config: {
           systemInstruction: systemContext,
@@ -1670,8 +1707,7 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
         if (!activeChannel.isTemporaryPreview) {
           writeUserDb(uid, db);
         }
-        const response2 = await ai.models.generateContent({
-          model: "gemini-4-hydrogen",
+        const response2 = await generateContentWithFallback(ai, {
           contents: [
             ...conversationContents,
             previousContent,
@@ -2452,7 +2488,18 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
         selfDeclaredMadeForKids: false
       };
       if (privacyStatus === "private" && publishAt) {
-        statusBody.publishAt = new Date(publishAt).toISOString();
+        const parsedPublishDate = new Date(publishAt);
+        if (Number.isNaN(parsedPublishDate.getTime())) {
+          res.status(400).json({ error: "Invalid scheduled publish date/time format." });
+          return;
+        }
+        if (parsedPublishDate.getTime() <= Date.now()) {
+          res.status(400).json({
+            error: "Scheduled publish time must be in the future. Update the Publish Date & Time (check your timezone) and try again."
+          });
+          return;
+        }
+        statusBody.publishAt = parsedPublishDate.toISOString();
       }
       let finalDescription = description || "";
       if (format === "short" && !/#shorts\b/i.test(finalDescription) && !/#shorts\b/i.test(title || "")) {
@@ -2659,6 +2706,211 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
       });
     }
   });
+  app2.get("/api/youtube/playlists", async (req, res) => {
+    const token = getYouTubeToken(req);
+    if (!token) {
+      res.status(401).json({ error: "Authorization Bearer token required." });
+      return;
+    }
+    try {
+      const requestedChannelId = typeof req.query.channelId === "string" ? req.query.channelId.trim() : "";
+      const params = new URLSearchParams({
+        part: "snippet,contentDetails,status",
+        maxResults: "50"
+      });
+      if (requestedChannelId && /^UC[a-zA-Z0-9_-]{20,}$/.test(requestedChannelId)) {
+        params.set("channelId", requestedChannelId);
+      } else {
+        params.set("mine", "true");
+      }
+      let ytRes = await fetch(
+        `https://www.googleapis.com/youtube/v3/playlists?${params.toString()}`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      let parsed = await safeParseUpstreamJson(ytRes);
+      if (!parsed.ok && params.has("channelId")) {
+        const mineParams = new URLSearchParams({
+          part: "snippet,contentDetails,status",
+          maxResults: "50",
+          mine: "true"
+        });
+        ytRes = await fetch(
+          `https://www.googleapis.com/youtube/v3/playlists?${mineParams.toString()}`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        parsed = await safeParseUpstreamJson(ytRes);
+      }
+      if (!parsed.ok) {
+        res.status(parsed.status).json({
+          error: parsed.errorMessage || "Unable to load YouTube playlists."
+        });
+        return;
+      }
+      const playlists = (parsed.data?.items || []).filter((item) => Boolean(item?.id)).map((item) => ({
+        id: item.id,
+        title: item.snippet?.title || "Untitled Playlist",
+        itemCount: item.contentDetails?.itemCount ?? 0,
+        privacyStatus: item.status?.privacyStatus || "public",
+        thumbnailUrl: item.snippet?.thumbnails?.medium?.url || item.snippet?.thumbnails?.default?.url || ""
+      }));
+      res.json({ playlists });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Failed to fetch playlists."
+      });
+    }
+  });
+  app2.post("/api/youtube/playlists/add-video", async (req, res) => {
+    const token = getYouTubeToken(req);
+    if (!token) {
+      res.status(401).json({ error: "Authorization Bearer token required." });
+      return;
+    }
+    const { playlistId, youtubeVideoId } = req.body;
+    const cleanPlaylistId = typeof playlistId === "string" ? playlistId.trim() : "";
+    const cleanVideoId = typeof youtubeVideoId === "string" ? youtubeVideoId.trim() : "";
+    if (!cleanPlaylistId || !/^[a-zA-Z0-9_-]{8,100}$/.test(cleanPlaylistId)) {
+      res.status(400).json({ error: "Valid playlistId is required." });
+      return;
+    }
+    if (!cleanVideoId || !/^[a-zA-Z0-9_-]{6,32}$/.test(cleanVideoId)) {
+      res.status(400).json({ error: "Valid youtubeVideoId is required." });
+      return;
+    }
+    try {
+      const checkParams = new URLSearchParams({
+        part: "id",
+        playlistId: cleanPlaylistId,
+        videoId: cleanVideoId,
+        maxResults: "1"
+      });
+      const checkRes = await fetch(
+        `https://www.googleapis.com/youtube/v3/playlistItems?${checkParams.toString()}`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      if (checkRes.ok) {
+        const checkData = await safeParseUpstreamJson(
+          checkRes
+        );
+        const existingId = checkData.data?.items?.[0]?.id;
+        if (existingId) {
+          res.json({
+            ok: true,
+            alreadyPresent: true,
+            playlistId: cleanPlaylistId,
+            playlistItemId: existingId
+          });
+          return;
+        }
+      }
+      const insertRes = await fetch(
+        "https://www.googleapis.com/youtube/v3/playlistItems?part=snippet",
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            snippet: {
+              playlistId: cleanPlaylistId,
+              resourceId: {
+                kind: "youtube#video",
+                videoId: cleanVideoId
+              }
+            }
+          })
+        }
+      );
+      const insertParsed = await safeParseUpstreamJson(insertRes);
+      if (!insertParsed.ok) {
+        res.status(insertParsed.status).json({
+          error: insertParsed.errorMessage || "Failed to add video to playlist."
+        });
+        return;
+      }
+      res.json({
+        ok: true,
+        alreadyPresent: false,
+        playlistId: cleanPlaylistId,
+        playlistItemId: insertParsed.data?.id || ""
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Playlist insert error."
+      });
+    }
+  });
+  app2.post(
+    "/api/youtube/videos/:youtubeVideoId/comment",
+    async (req, res) => {
+      const token = getYouTubeToken(req);
+      if (!token) {
+        res.status(401).json({ error: "Authorization Bearer token required." });
+        return;
+      }
+      const youtubeVideoId = String(req.params.youtubeVideoId || "").trim();
+      if (!youtubeVideoId || !/^[a-zA-Z0-9_-]{6,32}$/.test(youtubeVideoId)) {
+        res.status(400).json({ error: "Valid YouTube Video ID is required." });
+        return;
+      }
+      const rawText = req.body?.text;
+      const commentText = typeof rawText === "string" ? rawText.trim() : "";
+      if (!commentText) {
+        res.status(400).json({ error: "Comment text cannot be empty." });
+        return;
+      }
+      if (commentText.length > 1e4) {
+        res.status(400).json({ error: "Comment text exceeds YouTube 10,000 character limit." });
+        return;
+      }
+      try {
+        const ytRes = await fetch(
+          "https://www.googleapis.com/youtube/v3/commentThreads?part=snippet",
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              snippet: {
+                videoId: youtubeVideoId,
+                topLevelComment: {
+                  snippet: {
+                    textOriginal: commentText
+                  }
+                }
+              }
+            })
+          }
+        );
+        const parsed = await safeParseUpstreamJson(ytRes);
+        if (!parsed.ok) {
+          const msg = parsed.errorMessage || "Failed to post YouTube comment.";
+          const needsCommentScope = parsed.status === 403 && /insufficient|scope|permission|force-ssl/i.test(msg);
+          res.status(needsCommentScope ? 422 : parsed.status).json({
+            error: needsCommentScope ? "YouTube requires comment permission (youtube.force-ssl) to post comments automatically." : msg,
+            needsCommentScope
+          });
+          return;
+        }
+        const commentId = parsed.data?.snippet?.topLevelComment?.id || parsed.data?.id || "";
+        res.json({
+          ok: true,
+          commentId,
+          youtubeVideoId,
+          studioCommentsUrl: `https://studio.youtube.com/video/${encodeURIComponent(
+            youtubeVideoId
+          )}/comments`
+        });
+      } catch (err) {
+        res.status(500).json({
+          error: err instanceof Error ? err.message : "Comment posting error."
+        });
+      }
+    }
+  );
   app2.use("/api", (_req, res) => {
     res.status(404).json({ error: "API endpoint not found." });
   });

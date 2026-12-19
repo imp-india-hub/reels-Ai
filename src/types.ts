@@ -36,6 +36,12 @@ export interface VideoPost {
   tags: string[];
   hashtags: string[];
   pinnedComment: string;
+  scheduledTimezone?: string;
+  playlistId?: string;
+  playlistTitle?: string;
+  autoAddToPlaylist?: boolean;
+  autoPostComment?: boolean;
+  postedCommentId?: string;
   thumbnail: ThumbnailConfig;
   seoNotes: string[];
   updatedAt: string;
