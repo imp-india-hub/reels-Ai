@@ -1378,90 +1378,31 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
           </div>
         </section>
 
-        {/* 7. GOOGLE OAUTH DATA TRANSPARENCY (Blue / Orange / Yellow) */}
-        <section id="oauth-scope" className="mx-auto max-w-[1200px] px-4 py-8 sm:px-6 lg:py-14">
-          <div className="rounded-2xl border border-blue-200 bg-blue-50/40 p-6 sm:p-10">
-            <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:items-center">
-              <div className="space-y-4 lg:col-span-7">
-                <div className="flex items-center gap-2 text-xs font-bold text-blue-700">
-                  <ShieldCheck className="h-4 w-4 text-orange-500" />
-                  <span>Google OAuth &amp; YouTube API Data Transparency</span>
+        {/* 7. AGENCY & OAUTH VERIFICATION NOTE (Compact) */}
+        <section id="team-access" className="mx-auto max-w-[1200px] px-4 py-8 sm:px-6 lg:py-12">
+          <div className="rounded-2xl border border-blue-200 bg-blue-50/40 p-5 sm:p-7">
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+              <div className="max-w-2xl space-y-1.5">
+                <div className="flex items-center gap-2 text-xs font-bold text-blue-900">
+                  <Users className="h-4 w-4 shrink-0 text-blue-600" />
+                  <span>Agency &amp; OAuth Verification Note — Team Access Without Sharing Passwords</span>
                 </div>
-                <h2 className="font-display text-2xl font-extrabold tracking-tight text-blue-950">
-                  Exact permissions requested when you sign in with Google
-                </h2>
-                <p className="text-sm leading-relaxed text-slate-600">
-                  TubeWave Studio only requests the two YouTube scopes required to load your authorized channels, upload videos you select, update video metadata, and attach thumbnails. Zero background scraping, zero ad tracking, and zero server-side token storage.
+                <p className="text-xs leading-relaxed text-slate-600 sm:text-sm">
+                  Channel owners keep full account control: invite editors, managers, or agencies as <span className="font-semibold text-blue-950">Manager</span> or <span className="font-semibold text-blue-950">Editor</span> inside YouTube Studio Permissions or Google Brand Accounts. Each team member signs in with their own Google OAuth account—never your Google password or 2FA codes—and access can be revoked anytime in YouTube Studio or Google Security settings.
                 </p>
-
-                <ul className="space-y-3 pt-1 text-sm text-blue-950">
-                  <li className="flex items-start gap-2.5">
-                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />
-                    <span>
-                      <code className="font-mono text-xs font-semibold text-blue-800">
-                        .../auth/youtube
-                      </code>{' '}
-                      — Read your channel list and videos, update titles, descriptions, tags, and upload custom thumbnails.
-                    </span>
-                  </li>
-                  <li className="flex items-start gap-2.5">
-                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-orange-500" />
-                    <span>
-                      <code className="font-mono text-xs font-semibold text-blue-800">
-                        .../auth/youtube.upload
-                      </code>{' '}
-                      — Upload your 16:9 videos and 9:16 Shorts directly to your authorized channel.
-                    </span>
-                  </li>
-                </ul>
               </div>
-
-              <div className="space-y-4 rounded-2xl border border-blue-200 bg-white p-6 shadow-sm lg:col-span-5">
-                <h3 className="font-display text-base font-bold text-blue-950">
-                  Already have studio access?
-                </h3>
-                <p className="text-xs leading-relaxed text-slate-600">
-                  Sign in with your Google account to open the TubeWave YouTube workspace, or review our full privacy disclosures first.
-                </p>
-                <div className="flex flex-col gap-2.5 sm:flex-row">
-                  <button
-                    type="button"
-                    onClick={onLoginClick}
-                    className="inline-flex min-h-[42px] flex-1 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-blue-700"
-                  >
-                    <span>{isUnlocked ? 'Open Studio' : 'Search Your Channels'}</span>
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('privacy')}
-                    className="inline-flex min-h-[42px] flex-1 shrink-0 items-center justify-center whitespace-nowrap rounded-xl border border-blue-200 bg-white px-4 py-2.5 text-xs font-semibold text-blue-800 transition-colors hover:bg-blue-50"
-                  >
-                    Privacy Policy
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* Agency & OAuth Verification Note */}
-            <div className="mt-8 border-t border-blue-200/80 pt-6">
-              <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                <div className="max-w-2xl space-y-1.5">
-                  <div className="flex items-center gap-2 text-xs font-bold text-blue-900">
-                    <Users className="h-4 w-4 shrink-0 text-blue-600" />
-                    <span>Agency &amp; OAuth Verification Note — Team Access Without Sharing Passwords</span>
-                  </div>
-                  <p className="text-xs leading-relaxed text-slate-600 sm:text-sm">
-                    Channel owners keep full account control: invite editors, managers, or agencies as <span className="font-semibold text-blue-950">Manager</span> or <span className="font-semibold text-blue-950">Editor</span> inside YouTube Studio Permissions or Google Brand Accounts. Each team member signs in with their own Google OAuth account—never your Google password or 2FA codes—and access can be revoked anytime in YouTube Studio or Google Security settings.
-                  </p>
-                </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium text-blue-800">
-                  <span>Own Google Login per Member</span>
-                  <span aria-hidden="true" className="text-blue-300">·</span>
-                  <span>Zero Password Sharing</span>
-                  <span aria-hidden="true" className="text-blue-300">·</span>
-                  <span>Verified OAuth Client</span>
-                </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 text-xs font-medium text-blue-800">
+                <span>Own Google Login per Member</span>
+                <span aria-hidden="true" className="text-blue-300">·</span>
+                <span>Zero Password Sharing</span>
+                <span aria-hidden="true" className="text-blue-300">·</span>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('privacy')}
+                  className="font-semibold text-blue-700 underline decoration-blue-300 underline-offset-4 transition-colors hover:text-orange-600 hover:decoration-orange-400"
+                >
+                  Privacy Policy
+                </button>
               </div>
             </div>
           </div>
