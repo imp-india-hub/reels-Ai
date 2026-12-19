@@ -33,6 +33,7 @@ interface VerifiedFirebaseUser {
 interface ResolvedAccountAccess {
   isAdmin: boolean;
   isActive: boolean;
+  status?: 'active' | 'pending' | 'suspended' | 'expired';
   reason?: string;
   cachedAt: number;
 }
@@ -271,6 +272,7 @@ async function resolveAccountAccess(
           result = {
             isAdmin: false,
             isActive: false,
+            status: 'suspended',
             reason: 'Your account has been paused by an administrator.',
             cachedAt: now,
           };
@@ -278,6 +280,7 @@ async function resolveAccountAccess(
           result = {
             isAdmin: false,
             isActive: false,
+            status: 'pending',
             reason: 'Your account is pending admin approval.',
             cachedAt: now,
           };
@@ -285,11 +288,12 @@ async function resolveAccountAccess(
           result = {
             isAdmin: false,
             isActive: false,
+            status: 'expired',
             reason: 'Your subscription or trial has expired. Contact admin to renew.',
             cachedAt: now,
           };
         } else {
-          result = { isAdmin: false, isActive: true, cachedAt: now };
+          result = { isAdmin: false, isActive: true, status: 'active', cachedAt: now };
         }
       }
     }
@@ -421,17 +425,117 @@ function persistEnquiry(enquiry: StoredEnquiry): void {
   }
 }
 
-async function sendEnquiryNotificationEmail(enquiry: StoredEnquiry): Promise<boolean> {
+const pendingApprovalEmailSentAt = new Map<string, number>();
+const PENDING_APPROVAL_EMAIL_COOLDOWN_MS = 12 * 60 * 60 * 1000; // 12 hours
+
+async function sendAdminNotificationEmail(opts: {
+  subject: string;
+  text: string;
+  html: string;
+  replyTo?: string;
+  logTag: string;
+}): Promise<boolean> {
   const targetEmail = stripHeaderNewlines(
     process.env.CONTACT_TO_EMAIL?.trim() || 'impressionschoolsindia@gmail.com'
   );
   if (!SIMPLE_EMAIL_REGEX.test(targetEmail)) {
-    console.warn('[TubeWave Enquiry] Invalid CONTACT_TO_EMAIL configuration.');
+    console.warn(`[${opts.logTag}] Invalid CONTACT_TO_EMAIL configuration.`);
     return false;
   }
 
+  const safeReplyTo =
+    opts.replyTo && SIMPLE_EMAIL_REGEX.test(stripHeaderNewlines(opts.replyTo))
+      ? stripHeaderNewlines(opts.replyTo)
+      : targetEmail;
+
+  const resendApiKey = process.env.RESEND_API_KEY?.trim();
+  if (resendApiKey) {
+    try {
+      const fromAddress = stripHeaderNewlines(
+        process.env.CONTACT_FROM_EMAIL?.trim() || 'TubeWave Studio <onboarding@resend.dev>'
+      );
+      const response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendApiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: fromAddress,
+          to: [targetEmail],
+          reply_to: safeReplyTo,
+          subject: opts.subject,
+          text: opts.text,
+          html: opts.html,
+        }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (response.ok) {
+        console.log(`[${opts.logTag}] Email notification sent via Resend.`);
+        return true;
+      }
+      console.warn(`[${opts.logTag}] Resend returned HTTP ${response.status}.`);
+    } catch (err) {
+      console.warn(
+        `[${opts.logTag}] Resend delivery error:`,
+        err instanceof Error ? err.message : 'Unknown error'
+      );
+    }
+  }
+
+  const smtpUser = process.env.SMTP_USER?.trim();
+  const smtpPass = process.env.SMTP_PASS?.trim();
+  if (smtpUser && smtpPass) {
+    try {
+      const smtpHost = stripHeaderNewlines(process.env.SMTP_HOST?.trim() || 'smtp.gmail.com');
+      const parsedPort = Number(process.env.SMTP_PORT?.trim() || '465');
+      const smtpPort =
+        Number.isFinite(parsedPort) && parsedPort > 0 && parsedPort <= 65535
+          ? parsedPort
+          : 465;
+      const rawFrom = process.env.CONTACT_FROM_EMAIL?.trim() || '';
+      const cleanSmtpUser = stripHeaderNewlines(smtpUser).replace(/[<>]/g, '');
+      const smtpUserDomain = cleanSmtpUser.split('@')[1]?.toLowerCase() || '';
+      const rawFromEmailMatch = rawFrom.match(/<([^>]+)>/)?.[1] || rawFrom;
+      const rawFromDomain = rawFromEmailMatch.split('@')[1]?.trim().toLowerCase() || '';
+      const alignedFrom =
+        rawFrom && rawFromDomain && rawFromDomain === smtpUserDomain
+          ? stripHeaderNewlines(rawFrom)
+          : `TubeWave Studio <${cleanSmtpUser}>`;
+
+      await sendViaNativeSmtp({
+        host: smtpHost,
+        port: smtpPort,
+        user: stripHeaderNewlines(smtpUser),
+        pass: smtpPass,
+        fromHeader: alignedFrom,
+        envelopeFrom: cleanSmtpUser,
+        to: targetEmail,
+        replyTo: safeReplyTo,
+        subject: opts.subject,
+        text: opts.text,
+        html: opts.html,
+      });
+      console.log(`[${opts.logTag}] Email notification sent via SMTP.`);
+      return true;
+    } catch (err) {
+      console.warn(
+        `[${opts.logTag}] SMTP delivery error:`,
+        err instanceof Error ? err.message : 'Unknown error'
+      );
+    }
+  }
+
+  if (!resendApiKey && !(smtpUser && smtpPass)) {
+    console.info(
+      `[${opts.logTag}] Email forwarding is not configured yet. Add RESEND_API_KEY or SMTP_USER + SMTP_PASS in Secrets/Env to forward alerts to your inbox.`
+    );
+  }
+  return false;
+}
+
+async function sendEnquiryNotificationEmail(enquiry: StoredEnquiry): Promise<boolean> {
   const safeNameHeader = stripHeaderNewlines(enquiry.name);
-  const safeReplyTo = stripHeaderNewlines(enquiry.email);
   const subject = `New TubeWave Studio Demo Enquiry — ${safeNameHeader}`;
   const text = [
     'New demo enquiry received from TubeWave Studio:',
@@ -458,87 +562,66 @@ async function sendEnquiryNotificationEmail(enquiry: StoredEnquiry): Promise<boo
     </div>
   `.trim();
 
-  const resendApiKey = process.env.RESEND_API_KEY?.trim();
-  if (resendApiKey) {
-    try {
-      const fromAddress = stripHeaderNewlines(
-        process.env.CONTACT_FROM_EMAIL?.trim() || 'TubeWave Studio <onboarding@resend.dev>'
-      );
-      const response = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${resendApiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          from: fromAddress,
-          to: [targetEmail],
-          reply_to: safeReplyTo,
-          subject,
-          text,
-          html,
-        }),
-        signal: AbortSignal.timeout(8000),
-      });
-      if (response.ok) {
-        console.log('[TubeWave Enquiry] Email notification sent via Resend.');
-        return true;
-      }
-      console.warn(`[TubeWave Enquiry] Resend returned HTTP ${response.status}.`);
-    } catch (err) {
-      console.warn(
-        '[TubeWave Enquiry] Resend delivery error:',
-        err instanceof Error ? err.message : 'Unknown error'
-      );
-    }
-  }
+  return sendAdminNotificationEmail({
+    subject,
+    text,
+    html,
+    replyTo: enquiry.email,
+    logTag: 'TubeWave Enquiry',
+  });
+}
 
-  const smtpUser = process.env.SMTP_USER?.trim();
-  const smtpPass = process.env.SMTP_PASS?.trim();
-  if (smtpUser && smtpPass) {
-    try {
-      const smtpHost = stripHeaderNewlines(process.env.SMTP_HOST?.trim() || 'smtp.gmail.com');
-      const parsedPort = Number(process.env.SMTP_PORT?.trim() || '465');
-      const smtpPort = Number.isFinite(parsedPort) && parsedPort > 0 && parsedPort <= 65535 ? parsedPort : 465;
-      const rawFrom = process.env.CONTACT_FROM_EMAIL?.trim() || '';
-      const cleanSmtpUser = stripHeaderNewlines(smtpUser).replace(/[<>]/g, '');
-      const smtpUserDomain = cleanSmtpUser.split('@')[1]?.toLowerCase() || '';
-      const rawFromEmailMatch = rawFrom.match(/<([^>]+)>/)?.[1] || rawFrom;
-      const rawFromDomain = rawFromEmailMatch.split('@')[1]?.trim().toLowerCase() || '';
-      const alignedFrom =
-        rawFrom && rawFromDomain && rawFromDomain === smtpUserDomain
-          ? stripHeaderNewlines(rawFrom)
-          : `TubeWave Studio <${cleanSmtpUser}>`;
+async function sendPendingApprovalNotificationEmail(
+  user: VerifiedFirebaseUser,
+  dashboardUrl: string,
+  displayNameInput?: string
+): Promise<boolean> {
+  const displayName = stripHeaderNewlines(
+    (displayNameInput || '').trim().slice(0, 120) ||
+      user.email.split('@')[0] ||
+      'New User'
+  );
+  const safeEmail = stripHeaderNewlines(user.email);
+  const nowIso = new Date().toISOString();
+  const subject = `Approval Required — ${displayName} (${safeEmail})`;
+  const text = [
+    'A new user signed in to TubeWave Studio and is waiting for your approval:',
+    '',
+    `Name: ${displayName}`,
+    `Email: ${safeEmail}`,
+    `User ID: ${user.uid}`,
+    `Signed In At: ${nowIso}`,
+    '',
+    `Approve or edit access in Admin User Management: ${dashboardUrl}`,
+  ].join('\n');
 
-      await sendViaNativeSmtp({
-        host: smtpHost,
-        port: smtpPort,
-        user: stripHeaderNewlines(smtpUser),
-        pass: smtpPass,
-        fromHeader: alignedFrom,
-        envelopeFrom: cleanSmtpUser,
-        to: targetEmail,
-        replyTo: safeReplyTo,
-        subject,
-        text,
-        html,
-      });
-      console.log('[TubeWave Enquiry] Email notification sent via SMTP.');
-      return true;
-    } catch (err) {
-      console.warn(
-        '[TubeWave Enquiry] SMTP delivery error:',
-        err instanceof Error ? err.message : 'Unknown error'
-      );
-    }
-  }
+  const html = `
+    <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;border:1px solid #bfdbfe;border-radius:12px;overflow:hidden;">
+      <div style="background:linear-gradient(90deg,#1d4ed8,#f97316);padding:18px 24px;color:#ffffff;">
+        <h2 style="margin:0;font-size:18px;">New User Approval Required</h2>
+        <p style="margin:4px 0 0;font-size:12px;color:#fef3c7;">Someone just signed in to TubeWave Studio and is waiting in Pending Approval</p>
+      </div>
+      <div style="padding:22px 24px;background:#ffffff;color:#172554;font-size:14px;line-height:1.6;">
+        <p style="margin:0 0 10px;"><strong>Name:</strong> ${escapeHtml(displayName)}</p>
+        <p style="margin:0 0 10px;"><strong>Google Email:</strong> ${escapeHtml(safeEmail)}</p>
+        <p style="margin:0 0 14px;font-size:12px;color:#475569;">Signed in: ${escapeHtml(nowIso)} · UID: ${escapeHtml(user.uid)}</p>
+        <a href="${escapeHtml(dashboardUrl)}" style="display:inline-block;background:#1d4ed8;color:#ffffff;text-decoration:none;font-weight:700;font-size:13px;padding:10px 18px;border-radius:8px;">
+          Open Admin User Management
+        </a>
+        <p style="margin:14px 0 0;font-size:12px;color:#64748b;">
+          Sign in with your admin Google account, open <strong>User Management</strong>, unlock with your admin password, and click <strong>Approve</strong>.
+        </p>
+      </div>
+    </div>
+  `.trim();
 
-  if (!resendApiKey && !(smtpUser && smtpPass)) {
-    console.info(
-      '[TubeWave Enquiry] Email forwarding is not configured yet. Add RESEND_API_KEY or SMTP_USER + SMTP_PASS in Secrets/Env to forward leads to your inbox.'
-    );
-  }
-  return false;
+  return sendAdminNotificationEmail({
+    subject,
+    text,
+    html,
+    replyTo: safeEmail,
+    logTag: 'TubeWave Approval Alert',
+  });
 }
 
 function wrapBase64(input: string): string {
@@ -1544,6 +1627,68 @@ export function createApiApp() {
 
     res.json({ ok: true, message: 'Enquiry received successfully.' });
   });
+
+  // Notify admin via email when a verified user signs in and is pending approval
+  app.post(
+    '/api/admin/notify-pending-approval',
+    async (req: AuthenticatedRequest, res: Response) => {
+      const user = await verifyFirebaseIdToken(req);
+      if (!user) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+
+      const access = await resolveAccountAccess(user);
+      if (access.isAdmin || access.isActive || access.status !== 'pending') {
+        res.json({ ok: true, sent: false, skipped: 'not_pending' });
+        return;
+      }
+
+      const now = Date.now();
+      const lastSent = pendingApprovalEmailSentAt.get(user.uid) ?? 0;
+      if (now - lastSent < PENDING_APPROVAL_EMAIL_COOLDOWN_MS) {
+        res.json({ ok: true, sent: false, skipped: 'cooldown' });
+        return;
+      }
+
+      // Build safe dashboard link using configured domain or validated request origin
+      let dashboardUrl = 'https://testdigital.store/login';
+      const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+      if (
+        /^https:\/\/(testdigital\.store|www\.testdigital\.store|reels-ai-pink\.vercel\.app|[a-z0-9-]+\.run\.app)$/i.test(
+          originHeader
+        )
+      ) {
+        dashboardUrl = `${originHeader}/login`;
+      }
+
+      pendingApprovalEmailSentAt.set(user.uid, now);
+      // Keep memory map bounded
+      if (pendingApprovalEmailSentAt.size > 1000) {
+        for (const [uidKey, ts] of pendingApprovalEmailSentAt.entries()) {
+          if (now - ts >= PENDING_APPROVAL_EMAIL_COOLDOWN_MS) {
+            pendingApprovalEmailSentAt.delete(uidKey);
+          }
+        }
+      }
+
+      const rawDisplayName =
+        typeof (req.body as { displayName?: unknown })?.displayName === 'string'
+          ? ((req.body as { displayName: string }).displayName || '').trim().slice(0, 120)
+          : '';
+      const sent = await sendPendingApprovalNotificationEmail(
+        user,
+        dashboardUrl,
+        rawDisplayName
+      );
+      if (!sent) {
+        // Allow retry if delivery was not configured or failed
+        pendingApprovalEmailSentAt.delete(user.uid);
+      }
+
+      res.json({ ok: true, sent });
+    }
+  );
 
   // Enforce verified Firebase Google Sign-In & active account status on all creator /api/* routes
   app.use('/api', async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
