@@ -147,11 +147,11 @@ export const LoginChannelGateway: React.FC<LoginChannelGatewayProps> = ({
   const activeError = errorMsg || localError;
 
   return (
-    <div className="flex min-h-screen items-start justify-center bg-gradient-to-b from-blue-50/70 via-white to-amber-50/30 px-4 py-8 sm:py-12">
-      <div className="w-full max-w-2xl space-y-6">
+    <div className="flex min-h-screen items-start justify-center bg-gradient-to-b from-blue-50/70 via-white to-amber-50/30 px-3 py-4 sm:px-4 sm:py-10">
+      <div className="w-full max-w-2xl space-y-5">
         {/* Top Header & Logo */}
-        <div className="rounded-2xl border border-blue-200/90 bg-white p-6 shadow-sm sm:p-7 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+        <div className="rounded-2xl border border-blue-200/90 bg-white p-4 shadow-md shadow-blue-900/5 sm:p-7 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-100 pb-3.5 sm:pb-4">
             <button
               type="button"
               onClick={onNavigateHome}
@@ -170,42 +170,63 @@ export const LoginChannelGateway: React.FC<LoginChannelGatewayProps> = ({
           </div>
 
           {/* 3-Step Guided Breadcrumbs */}
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 sm:gap-3">
+          <div className="grid grid-cols-3 gap-1.5 sm:gap-3">
             <div
-              className={`flex items-center gap-2 rounded-xl p-2.5 text-xs transition-colors ${
+              className={`flex items-center justify-center gap-1.5 rounded-xl px-2 py-2.5 text-[11px] transition-all sm:justify-start sm:gap-2 sm:px-3 sm:text-xs ${
                 selectedChannels.length === 0
-                  ? 'border border-blue-300 bg-blue-50 font-bold text-blue-950'
-                  : 'bg-slate-50 font-medium text-slate-700'
+                  ? 'bg-gradient-to-r from-blue-600 to-indigo-600 font-bold text-white shadow-sm shadow-blue-600/25'
+                  : 'border border-blue-200 bg-blue-50 font-semibold text-blue-900'
               }`}
             >
-              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-600 text-[10px] font-bold text-white">
+              <span
+                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                  selectedChannels.length === 0
+                    ? 'bg-white text-blue-700'
+                    : 'bg-blue-600 text-white'
+                }`}
+              >
                 1
               </span>
-              <span className="truncate">Search Channels</span>
+              <span className="truncate sm:hidden">Search</span>
+              <span className="hidden truncate sm:inline">Search Channels</span>
             </div>
             <div
-              className={`flex items-center gap-2 rounded-xl p-2.5 text-xs transition-colors ${
+              className={`flex items-center justify-center gap-1.5 rounded-xl px-2 py-2.5 text-[11px] transition-all sm:justify-start sm:gap-2 sm:px-3 sm:text-xs ${
                 selectedChannels.length > 0
-                  ? 'border border-indigo-300 bg-indigo-50 font-bold text-indigo-950'
-                  : 'bg-slate-50 font-medium text-slate-500'
+                  ? 'bg-gradient-to-r from-indigo-600 to-blue-600 font-bold text-white shadow-sm shadow-indigo-600/25'
+                  : 'border border-slate-200 bg-slate-50 font-medium text-slate-600'
               }`}
             >
-              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-[10px] font-bold text-white">
+              <span
+                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                  selectedChannels.length > 0
+                    ? 'bg-white text-indigo-700'
+                    : 'bg-indigo-100 text-indigo-700'
+                }`}
+              >
                 2
               </span>
-              <span className="truncate">Add as Own / Brand</span>
+              <span className="truncate sm:hidden">Select</span>
+              <span className="hidden truncate sm:inline">Add as Own / Brand</span>
             </div>
             <div
-              className={`flex items-center gap-2 rounded-xl p-2.5 text-xs transition-colors ${
+              className={`flex items-center justify-center gap-1.5 rounded-xl px-2 py-2.5 text-[11px] transition-all sm:justify-start sm:gap-2 sm:px-3 sm:text-xs ${
                 selectedChannels.length > 0
-                  ? 'border border-emerald-300 bg-emerald-50 font-bold text-emerald-950 animate-pulse'
-                  : 'bg-slate-50 font-medium text-slate-500'
+                  ? 'border border-orange-300 bg-orange-50 font-bold text-orange-900'
+                  : 'border border-slate-200 bg-slate-50 font-medium text-slate-600'
               }`}
             >
-              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-[10px] font-bold text-white">
+              <span
+                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                  selectedChannels.length > 0
+                    ? 'bg-orange-500 text-white'
+                    : 'bg-orange-100 text-orange-700'
+                }`}
+              >
                 3
               </span>
-              <span className="truncate">Login &amp; Dashboard</span>
+              <span className="truncate sm:hidden">Sign In</span>
+              <span className="hidden truncate sm:inline">Login &amp; Dashboard</span>
             </div>
           </div>
 
@@ -241,40 +262,40 @@ export const LoginChannelGateway: React.FC<LoginChannelGatewayProps> = ({
               e.preventDefault();
               void runSearch(query);
             }}
-            className="space-y-2 pt-2"
+            className="space-y-2.5 pt-1"
           >
-            <div className="flex gap-2">
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:gap-2">
               <div className="relative flex-1">
-                <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-blue-600" />
                 <input
                   ref={searchInputRef}
                   type="text"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Type channel name or @handle (e.g., KM Workspace)..."
-                  className="w-full rounded-xl border border-slate-300 bg-slate-50/70 py-2.5 pr-4 pl-10 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:border-blue-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-100"
+                  placeholder="Channel name or @handle..."
+                  className="min-h-[48px] w-full rounded-xl border-2 border-blue-200 bg-blue-50/40 py-2.5 pr-4 pl-10 text-sm font-medium text-slate-900 placeholder:text-slate-400 transition-colors focus:border-blue-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-100"
                 />
               </div>
               <button
                 type="submit"
                 disabled={searching || !query.trim()}
-                className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-blue-700 disabled:opacity-50 whitespace-nowrap shrink-0 sm:px-5"
+                className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-5 py-3 text-sm font-bold text-white shadow-md shadow-blue-600/25 transition-all hover:from-blue-500 hover:to-indigo-500 active:scale-[0.99] disabled:from-blue-400 disabled:to-indigo-400 disabled:shadow-none whitespace-nowrap shrink-0 sm:w-auto sm:px-6"
               >
                 {searching ? (
                   <>
-                    <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                    <RefreshCw className="h-4 w-4 animate-spin" />
                     <span>Searching...</span>
                   </>
                 ) : (
                   <>
-                    <Search className="h-3.5 w-3.5" />
+                    <Search className="h-4 w-4" />
                     <span>Find Channel</span>
                   </>
                 )}
               </button>
             </div>
             <p className="text-[11px] text-slate-500">
-              Tip: Works for personal channels, brand accounts, and channels where you have manager rights.
+              Works for personal channels, brand accounts, and channels where you have manager rights.
             </p>
           </form>
 
@@ -354,10 +375,10 @@ export const LoginChannelGateway: React.FC<LoginChannelGatewayProps> = ({
                   type="button"
                   onClick={handleProceedSignIn}
                   disabled={signingIn}
-                  className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-orange-600 px-5 py-3 text-sm font-bold text-white shadow-md shadow-orange-500/25 transition-all hover:from-orange-400 hover:to-orange-500 disabled:opacity-60"
+                  className="inline-flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-orange-600 px-5 py-3 text-sm font-bold text-white shadow-lg shadow-orange-500/30 transition-all hover:from-orange-400 hover:to-orange-500 active:scale-[0.99] disabled:opacity-60"
                 >
-                  <ArrowRight className="h-4 w-4" />
-                  <span>
+                  <ArrowRight className="h-4 w-4 shrink-0" />
+                  <span className="truncate">
                     {signingIn
                       ? 'Connecting Google & Entering Studio...'
                       : `Sign in with Google & Open Dashboard (${selectedChannels.length})`}
@@ -445,11 +466,11 @@ export const LoginChannelGateway: React.FC<LoginChannelGatewayProps> = ({
                         </div>
 
                         {/* Category selection buttons */}
-                        <div className="flex flex-wrap items-center gap-1.5 shrink-0 pt-1 sm:pt-0">
+                        <div className="flex flex-wrap items-center gap-2 shrink-0 pt-1 sm:pt-0">
                           <button
                             type="button"
                             onClick={() => handleSelectChannel(ch, 'self')}
-                            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all ${
+                            className={`inline-flex min-h-[40px] flex-1 items-center justify-center gap-1 rounded-xl px-3 py-2 text-xs font-semibold transition-all sm:min-h-[34px] sm:flex-initial sm:rounded-lg sm:px-2.5 sm:py-1.5 ${
                               isSelectedSelf
                                 ? 'border border-slate-400 bg-slate-800 text-white shadow-xs'
                                 : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
@@ -459,14 +480,14 @@ export const LoginChannelGateway: React.FC<LoginChannelGatewayProps> = ({
                             <span>
                               {isSelectedSelf
                                 ? '✓ Self (Selected)'
-                                : '+ Add as Own (Self)'}
+                                : '+ Add Own (Self)'}
                             </span>
                           </button>
 
                           <button
                             type="button"
                             onClick={() => handleSelectChannel(ch, 'managed')}
-                            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all ${
+                            className={`inline-flex min-h-[40px] flex-1 items-center justify-center gap-1 rounded-xl px-3 py-2 text-xs font-semibold transition-all sm:min-h-[34px] sm:flex-initial sm:rounded-lg sm:px-2.5 sm:py-1.5 ${
                               isSelectedManaged
                                 ? 'border border-indigo-700 bg-indigo-700 text-white shadow-xs'
                                 : 'border border-indigo-200 bg-indigo-50/70 text-indigo-900 hover:bg-indigo-100'
@@ -476,7 +497,7 @@ export const LoginChannelGateway: React.FC<LoginChannelGatewayProps> = ({
                             <span>
                               {isSelectedManaged
                                 ? '✓ Brand (Selected)'
-                                : '+ Add as Brand / Managed'}
+                                : '+ Add Brand'}
                             </span>
                           </button>
                         </div>
@@ -489,31 +510,32 @@ export const LoginChannelGateway: React.FC<LoginChannelGatewayProps> = ({
           )}
 
           {/* Quick Direct Sign-in option */}
-          <div className="border-t border-slate-100 pt-4 space-y-2.5">
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <p className="text-xs font-semibold text-slate-800">
+          <div className="rounded-2xl border border-blue-200/90 bg-gradient-to-br from-blue-50/80 via-white to-amber-50/60 p-4 shadow-xs sm:p-5">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="space-y-0.5">
+                <p className="text-sm font-bold text-blue-950 sm:text-xs">
                   {selectedChannels.length > 0
                     ? 'Ready with your selected channels?'
                     : 'Prefer to sign in with Google directly?'}
                 </p>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-xs text-slate-600 sm:text-[11px]">
                   {selectedChannels.length > 0
-                    ? 'All selected channels will be added into your workspace immediately.'
-                    : 'We will automatically sync the channels authorized on your Google profile.'}
+                    ? 'All selected channels will be added to your workspace immediately.'
+                    : 'We will automatically load the channels linked to your Google account.'}
                 </p>
               </div>
               <GoogleSignInButton
                 onClick={handleProceedSignIn}
                 disabled={signingIn}
+                size="lg"
                 label={
                   signingIn
                     ? 'Signing in...'
                     : selectedChannels.length > 0
-                    ? `Continue (${selectedChannels.length})`
+                    ? `Continue with Google (${selectedChannels.length})`
                     : 'Sign in with Google'
                 }
-                className="shrink-0"
+                className="w-full shrink-0 sm:w-auto"
               />
             </div>
           </div>
