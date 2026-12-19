@@ -4,6 +4,7 @@ interface GoogleSignInButtonProps {
   onClick: () => void;
   disabled?: boolean;
   label?: string;
+  size?: 'default' | 'lg';
   className?: string;
 }
 
@@ -11,20 +12,28 @@ export const GoogleSignInButton: React.FC<GoogleSignInButtonProps> = ({
   onClick,
   disabled = false,
   label = 'Sign in with Google',
+  size = 'default',
   className = '',
 }) => {
+  const sizeClasses =
+    size === 'lg'
+      ? 'min-h-[48px] rounded-xl border-2 border-blue-200 bg-white px-5 py-3 text-sm font-bold text-slate-900 shadow-md shadow-blue-900/10 hover:border-blue-400 hover:bg-blue-50/40 active:scale-[0.99]'
+      : 'rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-800 shadow-xs hover:bg-slate-50';
+
+  const iconClasses = size === 'lg' ? 'h-5 w-5 shrink-0' : 'h-4 w-4 shrink-0';
+
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className={`inline-flex items-center justify-center gap-2.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-800 shadow-xs transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:opacity-60 whitespace-nowrap shrink-0 ${className}`}
+      className={`inline-flex items-center justify-center gap-2.5 transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-60 whitespace-nowrap shrink-0 ${sizeClasses} ${className}`}
     >
       <svg
         version="1.1"
         xmlns="http://www.w3.org/2000/svg"
         viewBox="0 0 48 48"
-        className="h-4 w-4 shrink-0"
+        className={iconClasses}
         aria-hidden="true"
       >
         <path
