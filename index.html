@@ -97,18 +97,26 @@
             "mainEntity": [
               {
                 "@type": "Question",
-                "name": "Is my YouTube channel safe when I sign in with Google?",
+                "name": "How does timezone-aware scheduling work on YouTube uploads?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Yes. TubeWave uses official Google OAuth with scoped YouTube permissions (youtube and youtube.upload). Your access token stays strictly in browser memory during your active session and is never stored on third-party servers."
+                  "text": "Pick your exact local or audience IANA timezone with quick presets (+2h, Tomorrow 6 PM, Next Sat 11 AM). TubeWave converts your release time to exact UTC for YouTube’s Scheduled visibility, auto-adds the video to your playlist, and prepares an engagement comment."
                 }
               },
               {
                 "@type": "Question",
-                "name": "Can I upload both YouTube Shorts (9:16) and long-form (16:9) videos?",
+                "name": "What happens if YouTube rejects a vertical 9:16 Shorts thumbnail?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Yes. Both formats are supported natively with format-specific title limits, #Shorts tagging, chapter blocks, timezone scheduling, auto-playlist assignment, and compressed JPEG thumbnail exports."
+                  "text": "TubeWave automatically switches to a 16:9 JPEG thumbnail fallback when YouTube rejects a vertical cover (HTTP 400). Your Short still uploads cleanly with #Shorts rules and your custom cover attached."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How does the 7-day trial onboarding and activation work?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Submit your Name, Phone Number, and Email in the demo form above—no credit card needed. Our team gives you a 15-minute live channel walkthrough, activates your workspace, and shares clear Solo, Growth, or Agency pricing."
                 }
               },
               {
@@ -116,23 +124,23 @@
                 "name": "Can TubeWave audit and update my existing YouTube channel SEO?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Yes. Inside Channel Settings, you can fetch live channel metadata, run an AI SEO audit on your About description, channel keywords, language, and country targeting, review the rewrite, and publish updates straight to YouTube."
+                  "text": "Yes. Open Channel Settings to fetch live metadata, run an AI SEO audit on your About bio, 500-char channel keywords, default language, and country, then apply and push updates straight to YouTube."
                 }
               },
               {
                 "@type": "Question",
-                "name": "Can my editor, agency, or educator team publish without my Google password?",
+                "name": "Is my channel safe—and can editors work without my password?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Yes. Anyone granted Manager or Editor role on your YouTube channel signs in using their own Google account. You never share your master password or backup codes."
+                  "text": "Yes. Invite editors or agencies as Manager or Editor in YouTube Studio Permissions or Brand Accounts so each person signs in via their own Google OAuth login. Tokens remain strictly in browser memory."
                 }
               },
               {
                 "@type": "Question",
-                "name": "How do I get pricing and activate TubeWave Studio for my channel?",
+                "name": "Can I manage both Shorts (9:16) and long-form (16:9) channels?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Leave your Name, Phone Number, and Email in the demo enquiry form. Our team will walk you through a quick live setup on your channel workflow and activate your plan."
+                  "text": "Yes. Both formats are supported natively with tailored titles, timestamped chapters, 500-char tags, isolated brand voices per channel, and browser-rendered JPEG thumbnails."
                 }
               }
             ]

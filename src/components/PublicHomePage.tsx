@@ -4,7 +4,6 @@ import {
   Calendar,
   Check,
   CheckCircle2,
-  ChevronDown,
   Clock,
   Globe,
   Image as ImageIcon,
@@ -299,24 +298,28 @@ const AUDIENCE_SEGMENTS: Array<{
 
 const FAQS = [
   {
-    q: 'Is my YouTube channel safe when I sign in with Google?',
-    a: 'Yes. TubeWave uses official Google OAuth with scoped YouTube permissions (youtube and youtube.upload). Your access token stays strictly in browser memory during your active session and is never stored on third-party servers.',
+    q: 'How does timezone-aware scheduling work on YouTube uploads?',
+    a: 'Pick your exact local or audience IANA timezone with quick presets (+2h, Tomorrow 6 PM, Next Sat 11 AM). TubeWave converts your release time to exact UTC for YouTube’s Scheduled visibility, auto-adds the video to your playlist, and prepares an engagement comment.',
   },
   {
-    q: 'Can I upload both YouTube Shorts (9:16) and long-form (16:9) videos?',
-    a: 'Yes. Both formats are supported natively with format-specific title lengths, #Shorts tagging, chapter blocks, timezone scheduling, auto-playlist assignment, and compressed JPEG thumbnail exports—including automatic 9:16 to 16:9 fallback when YouTube rejects vertical covers.',
+    q: 'What happens if YouTube rejects a vertical 9:16 Shorts thumbnail?',
+    a: 'TubeWave automatically switches to a 16:9 JPEG thumbnail fallback when YouTube rejects a vertical cover (HTTP 400). Your Short still uploads cleanly with #Shorts rules and your custom cover attached.',
+  },
+  {
+    q: 'How does the 7-day trial onboarding and activation work?',
+    a: 'Submit your Name, Phone Number, and Email in the demo form above—no credit card needed. Our team gives you a 15-minute live channel walkthrough, activates your workspace, and shares clear Solo, Growth, or Agency pricing.',
   },
   {
     q: 'Can TubeWave audit and update my existing YouTube channel SEO?',
-    a: 'Yes. Inside Channel Settings, you can fetch live channel metadata, run an AI SEO audit on your About description, channel keywords, language, and country targeting, review the rewrite, and publish updates straight to YouTube.',
+    a: 'Yes. Open Channel Settings to fetch live metadata, run an AI SEO audit on your About bio, 500-char channel keywords, default language, and country, then apply and push updates straight to YouTube.',
   },
   {
-    q: 'Can my editor, agency, or educator team publish without my Google password?',
-    a: 'Yes. Anyone granted Manager or Editor role on your YouTube channel signs in using their own Google account. You never share your master password or backup codes.',
+    q: 'Is my channel safe—and can editors work without my password?',
+    a: 'Yes. Invite editors or agencies as Manager or Editor in YouTube Studio Permissions or Brand Accounts so each person signs in via their own Google OAuth login. Tokens remain strictly in browser memory.',
   },
   {
-    q: 'How do I get pricing and activate TubeWave Studio for my channel?',
-    a: 'Leave your Name, Phone Number, and Email in the enquiry form below. Our team will walk you through a quick live setup on your channel workflow and share tailored creator or agency pricing.',
+    q: 'Can I manage both Shorts (9:16) and long-form (16:9) channels?',
+    a: 'Yes. Both formats are supported natively with tailored titles, timestamped chapters, 500-char tags, isolated brand voices per channel, and browser-rendered JPEG thumbnails.',
   },
 ];
 
@@ -329,7 +332,6 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
   const [selectedAudience, setSelectedAudience] = useState<AudienceKey>('solo');
   const [previewFormat, setPreviewFormat] = useState<FormatKey>('long');
   const [publishStage, setPublishStage] = useState<0 | 1 | 2 | 3>(0);
-  const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [selectedPlan, setSelectedPlan] = useState<string | null>(null);
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'yearly'>('monthly');
   const [currency, setCurrency] = useState<'INR' | 'USD'>('INR');
@@ -1440,6 +1442,28 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
                 </div>
               </div>
             </div>
+
+            {/* Agency & OAuth Verification Note */}
+            <div className="mt-8 border-t border-blue-200/80 pt-6">
+              <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+                <div className="max-w-2xl space-y-1.5">
+                  <div className="flex items-center gap-2 text-xs font-bold text-blue-900">
+                    <Users className="h-4 w-4 shrink-0 text-blue-600" />
+                    <span>Agency &amp; OAuth Verification Note — Team Access Without Sharing Passwords</span>
+                  </div>
+                  <p className="text-xs leading-relaxed text-slate-600 sm:text-sm">
+                    Channel owners keep full account control: invite editors, managers, or agencies as <span className="font-semibold text-blue-950">Manager</span> or <span className="font-semibold text-blue-950">Editor</span> inside YouTube Studio Permissions or Google Brand Accounts. Each team member signs in with their own Google OAuth account—never your Google password or 2FA codes—and access can be revoked anytime in YouTube Studio or Google Security settings.
+                  </p>
+                </div>
+                <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium text-blue-800">
+                  <span>Own Google Login per Member</span>
+                  <span aria-hidden="true" className="text-blue-300">·</span>
+                  <span>Zero Password Sharing</span>
+                  <span aria-hidden="true" className="text-blue-300">·</span>
+                  <span>Verified OAuth Client</span>
+                </div>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -1653,44 +1677,35 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
           </div>
         </section>
 
-        {/* 9. CREATOR FAQ */}
-        <section id="faq" className="mx-auto max-w-[900px] px-4 py-14 sm:px-6 lg:py-20">
-          <div className="space-y-2 text-center">
+        {/* 9. CREATOR FAQ — Always-Visible Concise Answers */}
+        <section id="faq" className="mx-auto max-w-[1100px] px-4 py-14 sm:px-6 lg:py-20">
+          <div className="mx-auto max-w-2xl space-y-2 text-center">
             <p className="text-xs font-semibold tracking-wide text-blue-700">
               Common Questions
             </p>
-            <h2 className="font-display text-2xl font-extrabold tracking-tight text-blue-950 sm:text-3xl">
-              Quick answers before you book
+            <h2
+              className="font-display text-2xl font-extrabold tracking-tight text-blue-950 sm:text-3xl"
+              style={{ textWrap: 'balance' }}
+            >
+              Clear answers on scheduling, Shorts fallback, SEO &amp; onboarding
             </h2>
           </div>
 
-          <div className="mt-8 divide-y divide-blue-100 rounded-2xl border border-blue-100 bg-white">
-            {FAQS.map((item, idx) => {
-              const isOpen = openFaq === idx;
-              return (
-                <div key={item.q}>
-                  <button
-                    type="button"
-                    aria-expanded={isOpen}
-                    onClick={() => setOpenFaq(isOpen ? null : idx)}
-                    className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left text-sm font-bold text-blue-950 transition-colors hover:bg-blue-50/50 sm:px-6 sm:py-5 sm:text-base"
-                  >
-                    <span>{item.q}</span>
-                    <ChevronDown
-                      className={`h-4 w-4 shrink-0 text-orange-500 transition-transform duration-200 ${
-                        isOpen ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </button>
-                  {isOpen && (
-                    <div className="px-5 pb-5 text-sm leading-relaxed text-slate-600 sm:px-6">
-                      {item.a}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+          <dl className="mt-10 grid grid-cols-1 gap-5 md:grid-cols-2">
+            {FAQS.map((item) => (
+              <div
+                key={item.q}
+                className="rounded-2xl border border-blue-100 bg-white p-6 transition-colors duration-150 hover:border-blue-200"
+              >
+                <dt className="font-display text-base font-bold text-blue-950">
+                  {item.q}
+                </dt>
+                <dd className="mt-2.5 text-sm leading-relaxed text-slate-600">
+                  {item.a}
+                </dd>
+              </div>
+            ))}
+          </dl>
         </section>
       </main>
 
