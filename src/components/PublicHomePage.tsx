@@ -1071,21 +1071,21 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
                     Switch channels in seconds without mixing brand links
                   </h3>
                   <p className="text-sm leading-relaxed text-slate-600">
-                    Separate Self-Owned and Brand/Managed channels with isolated brand voices, keyword pillars, and sponsor footer links. Editors and channel managers connect using their own Google accounts while tokens stay strictly in browser memory.
+                    Keep personal and client channels neatly separated with their own voice, keywords, and sponsor links. Everyone on your team signs in safely with their own Google account—no shared passwords needed.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-blue-100 pt-4 text-xs font-semibold text-blue-900">
                   <span className="inline-flex items-center gap-1.5">
                     <Users className="h-3.5 w-3.5 text-blue-600" />
-                    Owner &amp; Brand Account access
+                    Easy team &amp; client access
                   </span>
                   <span className="inline-flex items-center gap-1.5">
                     <ShieldCheck className="h-3.5 w-3.5 text-orange-500" />
-                    Memory-only OAuth tokens
+                    Safe, password-free sign-in
                   </span>
                   <span className="inline-flex items-center gap-1.5">
                     <RefreshCw className="h-3.5 w-3.5 text-blue-600" />
-                    Live channel sync
+                    Always up to date
                   </span>
                 </div>
               </div>
