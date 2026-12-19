@@ -26,7 +26,7 @@ export const AccountAccessGate: React.FC<AccountAccessGateProps> = ({
           iconBg: 'bg-amber-100 text-orange-600',
           kicker: 'Pending Approval',
           title: 'Your account is waiting for Admin approval',
-          body: 'We have registered your Google account. Once an admin approves your subscription plan, TubeWave Studio will unlock automatically on this screen.',
+          body: 'We have registered your Google account and notified our admin team by email. Once approved, TubeWave Studio will unlock automatically on this screen.',
         }
       : reason === 'expired'
         ? {
