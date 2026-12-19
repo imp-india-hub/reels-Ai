@@ -194,6 +194,7 @@ export default function App() {
   const [userAccount, setUserAccount] = useState<UserAccount | null>(null);
   const [accountRefreshing, setAccountRefreshing] = useState(false);
   const channelsCountRef = useRef(0);
+  const notifiedPendingUidsRef = useRef<Set<string>>(new Set());
   const channelsRef = useRef<YouTubeChannel[]>([]);
   const userAccountRef = useRef<UserAccount | null>(null);
 
@@ -419,15 +420,32 @@ export default function App() {
     let active = true;
     let unsubscribe: (() => void) | null = null;
 
+    const maybeNotifyPendingAdmin = (acct: UserAccount) => {
+      if (acct.role === 'admin' || acct.status !== 'pending') return;
+      if (notifiedPendingUidsRef.current.has(acct.uid)) return;
+      notifiedPendingUidsRef.current.add(acct.uid);
+      void safeFetchJson('/api/admin/notify-pending-approval', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ displayName: acct.displayName || '' }),
+      }).catch(() => {
+        // Non-blocking best-effort notification
+      });
+    };
+
     void ensureUserAccount(authUser, channelsCountRef.current)
       .then((acct) => {
         if (!active) return;
         setUserAccount(acct);
+        maybeNotifyPendingAdmin(acct);
         unsubscribe = subscribeUserAccount(
           authUid,
           (liveAcct) => {
             if (!active) return;
-            if (liveAcct) setUserAccount(liveAcct);
+            if (liveAcct) {
+              setUserAccount(liveAcct);
+              maybeNotifyPendingAdmin(liveAcct);
+            }
           },
           (err) => {
             if (!active) return;
