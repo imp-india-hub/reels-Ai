@@ -3,6 +3,7 @@ import {
   AlertCircle,
   CheckCircle2,
   ExternalLink,
+  Image as ImageIcon,
   Loader2,
   RefreshCw,
   ShieldCheck,
@@ -14,6 +15,7 @@ import {
 import type { YouTubeChannel } from '../types';
 import { safeFetchJson } from '../lib/api';
 import { ConfirmActionModal } from './ConfirmActionModal';
+import { ChannelBannerModal } from './ChannelBannerModal';
 
 interface LiveChannelBranding {
   id: string;
@@ -108,6 +110,7 @@ export const ChannelSeoAuditPanel: React.FC<ChannelSeoAuditPanelProps> = ({
   const [auditProgress, setAuditProgress] = useState(0);
   const [pushing, setPushing] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [bannerModalOpen, setBannerModalOpen] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [auditResult, setAuditResult] = useState<AiChannelAuditResult | null>(null);
@@ -475,6 +478,46 @@ export const ChannelSeoAuditPanel: React.FC<ChannelSeoAuditPanelProps> = ({
         onCancel={() => setConfirmOpen(false)}
       />
 
+      <ChannelBannerModal
+        open={bannerModalOpen}
+        youtubeChannelId={ytChannelId}
+        channelName={liveData?.title || channel.name}
+        channelHandle={liveData?.customUrl || channel.handle}
+        niche={channel.niche}
+        targetAudience={channel.targetAudience}
+        uploadSchedule={channel.uploadSchedule}
+        description={description || liveData?.description}
+        currentBannerUrl={liveData?.bannerImageUrl}
+        accessToken={accessToken}
+        onSignIn={onSignIn}
+        onBannerPublished={(bannerImageUrl) => {
+          setLiveData((prev) =>
+            prev
+              ? { ...prev, bannerImageUrl }
+              : {
+                  id: ytChannelId,
+                  title: channel.name,
+                  customUrl: channel.handle || '',
+                  description,
+                  keywords,
+                  defaultLanguage,
+                  country,
+                  unsubscribedTrailer: '',
+                  bannerImageUrl,
+                  avatarUrl: '',
+                  subscriberCount: channel.subscriberCount || '0',
+                  videoCount: '0',
+                  viewCount: '0',
+                  publishedAt: '',
+                }
+          );
+          setSuccessMsg(
+            'Channel banner published live to YouTube! Refresh your channel page in a moment to view it.'
+          );
+        }}
+        onClose={() => setBannerModalOpen(false)}
+      />
+
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
@@ -688,28 +731,63 @@ export const ChannelSeoAuditPanel: React.FC<ChannelSeoAuditPanelProps> = ({
         )}
 
         <ul className="divide-y divide-slate-200/80">
-          {activeChecks.map((item, idx) => (
-            <li key={idx} className="flex items-start justify-between gap-3 py-2 text-xs">
-              <div className="flex items-start gap-2">
-                {item.status === 'pass' ? (
-                  <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                ) : (
-                  <AlertCircle
-                    className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
-                      item.status === 'fail' ? 'text-red-600' : 'text-amber-600'
-                    }`}
-                  />
-                )}
-                <div>
-                  <p className="font-medium text-slate-900">{item.label}</p>
-                  <p className="text-[11px] text-slate-500">{item.fix}</p>
+          {activeChecks.map((item, idx) => {
+            const isBannerRow = /banner/i.test(item.label);
+            return (
+              <li
+                key={idx}
+                className="flex flex-col gap-2 py-2.5 text-xs sm:flex-row sm:items-start sm:justify-between sm:gap-3"
+              >
+                <div className="flex items-start gap-2">
+                  {item.status === 'pass' ? (
+                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                  ) : (
+                    <AlertCircle
+                      className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
+                        item.status === 'fail' ? 'text-red-600' : 'text-amber-600'
+                      }`}
+                    />
+                  )}
+                  <div className="space-y-1.5">
+                    <div>
+                      <p className="font-medium text-slate-900">{item.label}</p>
+                      <p className="text-[11px] text-slate-500">{item.fix}</p>
+                    </div>
+                    {isBannerRow && (
+                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setBannerModalOpen(true)}
+                          className="inline-flex items-center gap-1.5 rounded-md bg-red-600 px-3 py-1.5 text-[11px] font-semibold text-white shadow-xs transition-colors hover:bg-red-700"
+                        >
+                          <ImageIcon className="h-3.5 w-3.5" />
+                          <span>
+                            {liveData?.bannerImageUrl
+                              ? 'Regenerate Banner'
+                              : 'Generate Banner'}
+                          </span>
+                        </button>
+                        <a
+                          href={`https://studio.youtube.com/channel/${encodeURIComponent(
+                            ytChannelId
+                          )}/editing/images`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                        >
+                          <span>Open YT Studio</span>
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-              <span className="shrink-0 font-mono text-[11px] text-slate-600 tabular-nums">
-                {item.detail}
-              </span>
-            </li>
-          ))}
+                <span className="shrink-0 pl-5 font-mono text-[11px] text-slate-600 tabular-nums sm:pl-0">
+                  {item.detail}
+                </span>
+              </li>
+            );
+          })}
         </ul>
       </div>
 
