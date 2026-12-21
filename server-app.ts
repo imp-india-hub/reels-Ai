@@ -4370,6 +4370,155 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
     }
   );
 
+  // 11b. Upload & set live YouTube channel banner image (channelBanners.insert + channels.update)
+  app.post(
+    '/api/youtube/channels/:youtubeChannelId/banner',
+    async (req: Request, res: Response) => {
+      const token = getYouTubeToken(req);
+      if (!token) {
+        res.status(401).json({ error: 'Authorization Bearer token required.' });
+        return;
+      }
+
+      const youtubeChannelId = String(req.params.youtubeChannelId || '').trim();
+      if (!youtubeChannelId || !/^UC[a-zA-Z0-9_-]{20,}$/.test(youtubeChannelId)) {
+        res.status(400).json({ error: 'Valid YouTube Channel ID (UC...) is required.' });
+        return;
+      }
+
+      const body = req.body as { imageDataUrl?: unknown };
+      const rawDataUrl = typeof body.imageDataUrl === 'string' ? body.imageDataUrl.trim() : '';
+      const match = rawDataUrl.match(/^data:(image\/(?:jpeg|png));base64,([A-Za-z0-9+/=]+)$/);
+      if (!match) {
+        res.status(400).json({
+          error: 'A valid base64 JPEG or PNG image data URL is required.',
+        });
+        return;
+      }
+
+      const mimeType = match[1];
+      const imageBuffer = Buffer.from(match[2], 'base64');
+      if (imageBuffer.length === 0 || imageBuffer.length > 6 * 1024 * 1024) {
+        res.status(400).json({
+          error: 'Banner image must be non-empty and under YouTube’s 6 MB limit.',
+        });
+        return;
+      }
+
+      try {
+        // Step 1: Upload raw banner image bytes to YouTube
+        const uploadRes = await fetch(
+          'https://www.googleapis.com/upload/youtube/v3/channelBanners/insert?uploadType=media',
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': mimeType,
+            },
+            body: imageBuffer,
+          }
+        );
+
+        const uploadParsed = await safeParseUpstreamJson<{ url?: string }>(uploadRes);
+        const bannerUrl = uploadParsed.data?.url?.trim() || '';
+        if (!uploadParsed.ok || !bannerUrl) {
+          res.status(uploadParsed.status === 200 ? 502 : uploadParsed.status).json({
+            error:
+              uploadParsed.errorMessage ||
+              'YouTube rejected the channel banner upload. You can download the 2560×1440 JPEG and upload it manually in YouTube Studio.',
+          });
+          return;
+        }
+
+        // Step 2: Preserve existing writable brandingSettings.channel fields
+        const getRes = await fetch(
+          `https://www.googleapis.com/youtube/v3/channels?part=brandingSettings&id=${encodeURIComponent(
+            youtubeChannelId
+          )}`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        const getParsed = await safeParseUpstreamJson<{
+          items?: Array<{
+            id?: string;
+            brandingSettings?: {
+              channel?: Record<string, unknown>;
+            };
+          }>;
+        }>(getRes);
+
+        const existingChannelBranding =
+          getParsed.data?.items?.[0]?.brandingSettings?.channel || {};
+        const preservedChannel: Record<string, unknown> = {};
+        for (const key of [
+          'description',
+          'keywords',
+          'defaultLanguage',
+          'country',
+          'unsubscribedTrailer',
+          'trackingAnalyticsAccountId',
+        ] as const) {
+          const val = existingChannelBranding[key];
+          if (typeof val === 'string' && val.trim()) {
+            preservedChannel[key] = val.trim();
+          }
+        }
+
+        // Step 3: Attach the uploaded banner URL via channels.update
+        const putRes = await fetch(
+          'https://www.googleapis.com/youtube/v3/channels?part=brandingSettings',
+          {
+            method: 'PUT',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              id: youtubeChannelId,
+              brandingSettings: {
+                ...(Object.keys(preservedChannel).length > 0
+                  ? { channel: preservedChannel }
+                  : {}),
+                image: {
+                  bannerExternalUrl: bannerUrl,
+                },
+              },
+            }),
+          }
+        );
+
+        const putParsed = await safeParseUpstreamJson<{
+          brandingSettings?: {
+            image?: {
+              bannerExternalUrl?: string;
+            };
+          };
+        }>(putRes);
+
+        if (!putParsed.ok) {
+          res.status(putParsed.status).json({
+            error:
+              putParsed.errorMessage ||
+              'YouTube uploaded the image but rejected applying it to this channel. Download the JPEG and set it in YouTube Studio Customization.',
+          });
+          return;
+        }
+
+        res.json({
+          ok: true,
+          bannerImageUrl:
+            putParsed.data?.brandingSettings?.image?.bannerExternalUrl || bannerUrl,
+        });
+      } catch (err) {
+        res.status(500).json({
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Failed to upload YouTube channel banner.',
+        });
+      }
+    }
+  );
+
   // 12. AI Channel SEO Audit & Rewrite Suggestions
   app.post('/api/ai/audit-channel', async (req: Request, res: Response) => {
     try {
