@@ -25,8 +25,8 @@ export const PublicHeader: React.FC<PublicHeaderProps> = ({
 
   return (
     <header className="sticky top-0 z-40 border-b border-blue-100 bg-white/95 backdrop-blur-sm">
-      <div className="mx-auto flex max-w-[1200px] items-center justify-between gap-4 px-4 py-2 sm:gap-8 sm:px-6 sm:py-2.5">
-        {/* Zone 1: Compact Brand Logo */}
+      <div className="mx-auto flex max-w-[1200px] items-center justify-between gap-3 px-4 py-1.5 sm:gap-8 sm:px-6 sm:py-2">
+        {/* Zone 1: Brand Logo */}
         <button
           type="button"
           onClick={() => handleMobileNav('home')}
@@ -36,7 +36,7 @@ export const PublicHeader: React.FC<PublicHeaderProps> = ({
           <img
             src="/tubewave-logo.jpg"
             alt="TubeWave — Plan, Create, Grow"
-            className="h-9 w-auto object-contain sm:h-11"
+            className="h-11 w-auto object-contain sm:h-14 md:h-16"
           />
         </button>
 
