@@ -1159,7 +1159,7 @@ export default function App() {
             <img
               src="/tubewave-logo.jpg"
               alt="TubeWave — Plan, Create, Grow"
-              className="h-9 w-auto object-contain"
+              className="h-12 w-auto object-contain sm:h-14"
             />
           </button>
           <button
@@ -1469,7 +1469,7 @@ export default function App() {
           <img
             src="/tubewave-logo.jpg"
             alt="TubeWave — Plan, Create, Grow"
-            className="mx-auto h-10 w-auto object-contain"
+            className="mx-auto h-14 w-auto object-contain"
           />
           <p className="text-xs font-medium text-blue-800">Loading your TubeWave Studio...</p>
         </div>
