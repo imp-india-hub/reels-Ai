@@ -1520,13 +1520,13 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
           <div className="mx-auto max-w-[1200px] px-4 py-14 sm:px-6 lg:py-20">
             <div className="max-w-3xl space-y-3">
               <p className="text-xs font-semibold tracking-wide text-orange-600">
-                Our Products
+                Our Products Making differences
               </p>
               <h2
                 className="font-display text-2xl font-extrabold tracking-tight text-blue-950 sm:text-4xl"
                 style={{ textWrap: 'balance' }}
               >
-                An ecosystem of performance marketing in the digital era
+                An Ecosystem of Performance marketing & Brand Managements
               </h2>
               <p className="text-sm leading-relaxed text-slate-600 sm:text-base">
                 Alongside TubeWave Studio, our connected suite of growth and automation products helps businesses boost visibility, automate social publishing, and build lasting customer trust.
