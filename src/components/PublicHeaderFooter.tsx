@@ -224,7 +224,7 @@ export const PublicFooter: React.FC<PublicFooterProps> = ({
         className="pointer-events-none absolute -bottom-24 -left-24 h-72 w-72 rounded-full bg-yellow-400/10 blur-3xl"
       />
 
-      <div className="relative mx-auto max-w-[1200px] px-4 py-12 sm:px-6 lg:py-16">
+      <div className="relative mx-auto max-w-[1200px] px-4 py-7 sm:px-6 lg:py-9">
         <div className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:items-center">
           {/* Brand Column */}
           <div className="space-y-4 lg:col-span-6">
@@ -325,7 +325,7 @@ export const PublicFooter: React.FC<PublicFooterProps> = ({
           </div>
         </div>
 
-        <div className="mt-10 flex flex-col items-start justify-between gap-2 border-t border-blue-700/70 pt-6 text-[11px] text-blue-200/85 sm:flex-row sm:items-center">
+        <div className="mt-6 flex flex-col items-start justify-between gap-2 border-t border-blue-700/70 pt-4 text-[11px] text-blue-200/85 sm:flex-row sm:items-center">
           <p>&copy; {new Date().getFullYear()} TubeWave Studio · DMN Group, India. All rights reserved.</p>
           <p>Uses official Google OAuth &amp; YouTube Data API v3.</p>
         </div>
