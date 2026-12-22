@@ -545,7 +545,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
             className="pointer-events-none absolute -left-32 bottom-0 h-80 w-80 rounded-full bg-blue-400/15 blur-3xl"
           />
 
-          <div className="relative mx-auto max-w-[1200px] px-4 pt-5 pb-10 sm:px-6 sm:pt-7 sm:pb-12 lg:pt-8 lg:pb-14">
+          <div className="relative mx-auto max-w-[1200px] px-4 pt-4 pb-6 sm:px-6 sm:pt-5 sm:pb-8 lg:pt-6 lg:pb-8">
             <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-12 lg:gap-12">
               {/* Left Copy & CTAs */}
               <div className="animate-fade-up flex flex-col gap-6 lg:col-span-6">
@@ -662,7 +662,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
             </div>
 
             {/* 4-Column Proof / Value Strip */}
-            <div className="mt-14 grid grid-cols-2 gap-6 border-t border-blue-100 pt-8 lg:grid-cols-4">
+            <div className="mt-7 grid grid-cols-2 gap-4 border-t border-blue-100 pt-5 lg:grid-cols-4">
               <div className="space-y-1">
                 <p className="font-display text-2xl font-extrabold tabular-nums text-blue-700 sm:text-3xl">
                   &lt; 60s
@@ -716,7 +716,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
           id="audiences"
           className="scroll-mt-16 border-b border-blue-100 bg-white"
         >
-          <div className="mx-auto max-w-[1200px] px-4 py-14 sm:px-6 lg:py-20">
+          <div className="mx-auto max-w-[1200px] px-4 py-7 sm:px-6 lg:py-9">
             <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
               <div className="max-w-2xl space-y-3">
                 <p className="text-xs font-semibold tracking-wide text-orange-600">
@@ -859,7 +859,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
         </section>
 
         {/* 3. HOW IT WORKS + INTERACTIVE 1-CLICK PUBLISH PREVIEW */}
-        <section id="how-it-works" className="mx-auto max-w-[1200px] px-4 py-14 sm:px-6 lg:py-22">
+        <section id="how-it-works" className="mx-auto max-w-[1200px] px-4 py-7 sm:px-6 lg:py-9">
           <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
             <div className="max-w-2xl space-y-3">
               <p className="text-xs font-semibold tracking-wide text-blue-700">
@@ -883,7 +883,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
           </div>
 
           {/* 3 Editorial Steps */}
-          <div className="mt-10 grid grid-cols-1 gap-6 md:grid-cols-3">
+          <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-3">
             {WORKFLOW_STEPS.map((step) => (
               <div
                 key={step.number}
@@ -905,7 +905,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
           </div>
 
           {/* Interactive 1-Click Upload Simulator */}
-          <div className="mt-10 overflow-hidden rounded-2xl border border-blue-200 bg-white shadow-xl shadow-blue-900/5">
+          <div className="mt-5 overflow-hidden rounded-2xl border border-blue-200 bg-white shadow-xl shadow-blue-900/5">
             <div className="flex flex-col justify-between gap-4 border-b border-blue-100 bg-blue-50/70 px-5 py-4 sm:flex-row sm:items-center sm:px-7">
               <div>
                 <p className="text-xs font-bold text-blue-950">
@@ -1079,7 +1079,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
 
         {/* 4. CORE CAPABILITIES — Asymmetric Bento Grid */}
         <section id="features" className="border-y border-blue-100 bg-amber-50/35">
-          <div className="mx-auto max-w-[1200px] px-4 py-14 sm:px-6 lg:py-22">
+          <div className="mx-auto max-w-[1200px] px-4 py-7 sm:px-6 lg:py-9">
             <div className="max-w-3xl space-y-3">
               <p className="text-xs font-semibold tracking-wide text-orange-600">
                 Everything Inside TubeWave Studio
@@ -1095,7 +1095,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
               </p>
             </div>
 
-            <div className="mt-10 grid grid-cols-1 gap-6 lg:grid-cols-3">
+            <div className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-3">
               {/* Wide Card 1 */}
               <div className="flex flex-col justify-between gap-6 rounded-2xl border border-blue-200/80 bg-white p-7 transition-all duration-200 hover:-translate-y-1 hover:shadow-xl hover:shadow-blue-900/5 lg:col-span-2">
                 <div className="space-y-3">
@@ -1198,7 +1198,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
         </section>
 
         {/* 5. BEFORE VS AFTER COMPARISON */}
-        <section id="challenges" className="mx-auto max-w-[1200px] px-4 py-14 sm:px-6 lg:py-20">
+        <section id="challenges" className="mx-auto max-w-[1200px] px-4 py-7 sm:px-6 lg:py-9">
           <div className="max-w-2xl space-y-3">
             <p className="text-xs font-semibold tracking-wide text-blue-700">
               Why Creators &amp; Agencies Switch
@@ -1211,7 +1211,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
             </h2>
           </div>
 
-          <div className="mt-10 grid grid-cols-1 gap-5 md:grid-cols-2">
+          <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2">
             {COMPARISONS.map((item) => (
               <div
                 key={item.index}
@@ -1250,7 +1250,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
 
         {/* 5. PLANS / PACKAGES SECTION */}
         <section id="plans" className="scroll-mt-16 border-y border-blue-100 bg-gradient-to-b from-blue-50/60 to-white">
-          <div className="mx-auto max-w-[1200px] px-4 py-14 sm:px-6 lg:py-22">
+          <div className="mx-auto max-w-[1200px] px-4 py-7 sm:px-6 lg:py-9">
             <div className="mx-auto max-w-2xl space-y-3 text-center">
               <p className="text-xs font-semibold tracking-wide text-orange-600">
                 Creator, Educator &amp; Agency Pricing
@@ -1331,7 +1331,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
               </div>
             </div>
 
-            <div className="mt-10 grid grid-cols-1 gap-6 lg:grid-cols-3 lg:items-stretch">
+            <div className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-3 lg:items-stretch">
               {PLANS.map((plan) => {
                 const activePricing = plan.pricing[currency];
                 const displayPrice =
@@ -1440,8 +1440,8 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
         </section>
 
         {/* 6. MID-PAGE CONVERSION CTA BANNER (Pure Blue → Orange with Yellow CTA) */}
-        <section className="mx-auto max-w-[1200px] px-4 py-12 sm:px-6 lg:py-16">
-          <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-blue-700 via-blue-600 to-orange-500 px-6 py-10 text-white shadow-2xl shadow-blue-900/15 sm:px-12 sm:py-14">
+        <section className="mx-auto max-w-[1200px] px-4 py-6 sm:px-6 lg:py-8">
+          <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-blue-700 via-blue-600 to-orange-500 px-5 py-7 text-white shadow-2xl shadow-blue-900/15 sm:px-9 sm:py-9">
             <div
               aria-hidden="true"
               className="pointer-events-none absolute -right-16 -top-16 h-64 w-64 rounded-full bg-yellow-300/25 blur-3xl"
@@ -1483,7 +1483,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
         </section>
 
         {/* 7. AGENCY & OAUTH VERIFICATION NOTE (Compact) */}
-        <section id="team-access" className="mx-auto max-w-[1200px] px-4 py-8 sm:px-6 lg:py-12">
+        <section id="team-access" className="mx-auto max-w-[1200px] px-4 py-4 sm:px-6 lg:py-6">
           <div className="rounded-2xl border border-blue-200 bg-blue-50/40 p-5 sm:p-7">
             <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
               <div className="max-w-2xl space-y-1.5">
@@ -1517,7 +1517,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
           id="products"
           className="scroll-mt-16 border-t border-blue-100 bg-gradient-to-b from-blue-50/50 via-white to-amber-50/35"
         >
-          <div className="mx-auto max-w-[1200px] px-4 py-14 sm:px-6 lg:py-20">
+          <div className="mx-auto max-w-[1200px] px-4 py-7 sm:px-6 lg:py-9">
             <div className="max-w-3xl space-y-3">
               <p className="text-xs font-semibold tracking-wide text-orange-600">
                 Our Products Making differences
@@ -1533,7 +1533,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
               </p>
             </div>
 
-            <div className="mt-10 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+            <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
               {ECOSYSTEM_PRODUCTS.map((product) => {
                 const Icon = product.icon;
                 return (
@@ -1647,7 +1647,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
         {/* 8. PRIORITY DEMO & ENQUIRY FORM (Strictly Name, Number, Email ONLY — Pure Blue/Orange/Yellow) */}
         <section
           id="contact"
-          className="relative mt-8 scroll-mt-16 overflow-hidden bg-gradient-to-br from-blue-800 via-blue-700 to-orange-600 py-12 text-white sm:py-20 lg:py-24"
+          className="relative mt-0 scroll-mt-16 overflow-hidden bg-gradient-to-br from-blue-800 via-blue-700 to-orange-600 py-8 text-white sm:py-10 lg:py-11"
         >
           <div
             aria-hidden="true"
@@ -1855,7 +1855,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
         </section>
 
         {/* 9. CREATOR FAQ — Always-Visible Concise Answers */}
-        <section id="faq" className="mx-auto max-w-[1100px] px-4 py-14 sm:px-6 lg:py-20">
+        <section id="faq" className="mx-auto max-w-[1100px] px-4 py-7 sm:px-6 lg:py-9">
           <div className="mx-auto max-w-2xl space-y-2 text-center">
             <p className="text-xs font-semibold tracking-wide text-blue-700">
               Common Questions
@@ -1868,7 +1868,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
             </h2>
           </div>
 
-          <dl className="mt-10 grid grid-cols-1 gap-5 md:grid-cols-2">
+          <dl className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2">
             {FAQS.map((item) => (
               <div
                 key={item.q}
