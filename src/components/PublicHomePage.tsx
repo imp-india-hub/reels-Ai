@@ -5,16 +5,22 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  Film,
   Globe,
   Image as ImageIcon,
   Layers,
   Mail,
+  MapPin,
+  Megaphone,
   Phone,
   Play,
   RefreshCw,
   RotateCcw,
   Search,
+  Share2,
   ShieldCheck,
+  Sparkles,
+  Star,
   UploadCloud,
   User,
   Users,
@@ -320,6 +326,104 @@ const FAQS = [
   {
     q: 'Can I manage both Shorts (9:16) and long-form (16:9) channels?',
     a: 'Yes. Both formats are supported natively with tailored titles, timestamped chapters, 500-char tags, isolated brand voices per channel, and browser-rendered JPEG thumbnails.',
+  },
+];
+
+const ECOSYSTEM_PRODUCTS = [
+  {
+    number: '01',
+    name: 'Grank',
+    subtitle: 'Google Business Profile Automation',
+    description:
+      'Automate updates, visibility, and local trust on your Google Business Profile—helping customers find, choose, and engage with your business effortlessly.',
+    points: [
+      'Automated Google Business updates',
+      'Stronger local search visibility',
+      'Built to grow customer trust',
+    ],
+    cta: 'Enquire About Grank',
+    planLabel: 'Grank — Google Business Automation',
+    icon: MapPin,
+    accentBg: 'bg-blue-600 text-white',
+    accentBorder: 'hover:border-blue-400',
+    accentText: 'text-blue-700',
+    checkColor: 'text-blue-600',
+  },
+  {
+    number: '02',
+    name: 'Page Booster',
+    subtitle: 'Facebook & Instagram Automation',
+    description:
+      'Evaluate, create, schedule, post, and automate engaging content across Facebook and Instagram from one connected workflow.',
+    points: [
+      'Evaluate & create post ideas faster',
+      'Schedule & publish on auto-pilot',
+      'Facebook & Instagram in one place',
+    ],
+    cta: 'Enquire About Page Booster',
+    planLabel: 'Page Booster — Facebook & Instagram',
+    icon: Share2,
+    accentBg: 'bg-orange-500 text-white',
+    accentBorder: 'hover:border-orange-400',
+    accentText: 'text-orange-600',
+    checkColor: 'text-orange-500',
+  },
+  {
+    number: '03',
+    name: 'NFC Reviews',
+    subtitle: 'Review Management Systems',
+    description:
+      'Smart NFC review management systems that make it effortless to collect real reviews, build lasting trust, and manage your brand reputation.',
+    points: [
+      'Instant tap-to-review NFC setup',
+      'Collect & manage customer reviews',
+      'Build credible social proof & trust',
+    ],
+    cta: 'Enquire About NFC Reviews',
+    planLabel: 'NFC Reviews Management System',
+    icon: Star,
+    accentBg: 'bg-yellow-400 text-blue-950',
+    accentBorder: 'hover:border-amber-400',
+    accentText: 'text-amber-700',
+    checkColor: 'text-amber-600',
+  },
+  {
+    number: '04',
+    name: 'Reels Generator',
+    subtitle: 'Viral Reels in Seconds — One Line',
+    description:
+      'Create scroll-stopping, viral-ready Reels in seconds just by typing one simple line—no heavy editing or complex timeline work needed.',
+    points: [
+      'Generate viral Reels in seconds',
+      'Works from just one short line',
+      'Ready for Instagram & YouTube Shorts',
+    ],
+    cta: 'Enquire About Reels Generator',
+    planLabel: 'Reels Generator (One-Line Viral Reels)',
+    icon: Film,
+    accentBg: 'bg-blue-700 text-white',
+    accentBorder: 'hover:border-blue-400',
+    accentText: 'text-blue-700',
+    checkColor: 'text-blue-600',
+  },
+  {
+    number: '05',
+    name: 'Meta Ads Automator',
+    subtitle: 'Zero-Experience Ad Management',
+    description:
+      'Create, launch, and manage Facebook and Instagram ad campaigns smoothly—designed so anyone can run effective ads with no experience needed.',
+    points: [
+      'No ads experience required to start',
+      'Create & manage campaigns easily',
+      'Automate Facebook & Instagram ads',
+    ],
+    cta: 'Enquire About Meta Ads Automator',
+    planLabel: 'Meta Ads Automator',
+    icon: Megaphone,
+    accentBg: 'bg-orange-600 text-white',
+    accentBorder: 'hover:border-orange-400',
+    accentText: 'text-orange-600',
+    checkColor: 'text-orange-500',
   },
 ];
 
@@ -1404,6 +1508,138 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
                   Privacy Policy
                 </button>
               </div>
+            </div>
+          </div>
+        </section>
+
+        {/* 7.5. OUR PRODUCTS — Performance Marketing Ecosystem */}
+        <section
+          id="products"
+          className="scroll-mt-16 border-t border-blue-100 bg-gradient-to-b from-blue-50/50 via-white to-amber-50/35"
+        >
+          <div className="mx-auto max-w-[1200px] px-4 py-14 sm:px-6 lg:py-20">
+            <div className="max-w-3xl space-y-3">
+              <p className="text-xs font-semibold tracking-wide text-orange-600">
+                Our Products
+              </p>
+              <h2
+                className="font-display text-2xl font-extrabold tracking-tight text-blue-950 sm:text-4xl"
+                style={{ textWrap: 'balance' }}
+              >
+                An ecosystem of performance marketing in the digital era
+              </h2>
+              <p className="text-sm leading-relaxed text-slate-600 sm:text-base">
+                Alongside TubeWave Studio, our connected suite of growth and automation products helps businesses boost visibility, automate social publishing, and build lasting customer trust.
+              </p>
+            </div>
+
+            <div className="mt-10 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+              {ECOSYSTEM_PRODUCTS.map((product) => {
+                const Icon = product.icon;
+                return (
+                  <article
+                    key={product.name}
+                    className={`flex flex-col justify-between rounded-2xl border border-blue-100 bg-white p-6 shadow-xs transition-all duration-200 hover:-translate-y-1 hover:shadow-xl hover:shadow-blue-900/5 sm:p-7 ${product.accentBorder}`}
+                  >
+                    <div className="space-y-4">
+                      <div className="flex items-center justify-between">
+                        <span
+                          className={`inline-flex h-11 w-11 items-center justify-center rounded-xl shadow-xs ${product.accentBg}`}
+                        >
+                          <Icon className="h-5 w-5" />
+                        </span>
+                        <span className="font-mono text-xs font-bold tabular-nums text-slate-400">
+                          {product.number}
+                        </span>
+                      </div>
+
+                      <div className="space-y-1">
+                        <h3 className="font-display text-xl font-extrabold text-blue-950">
+                          {product.name}
+                        </h3>
+                        <p className={`text-xs font-semibold ${product.accentText}`}>
+                          {product.subtitle}
+                        </p>
+                      </div>
+
+                      <p className="text-sm leading-relaxed text-slate-600">
+                        {product.description}
+                      </p>
+
+                      <ul className="space-y-2 border-t border-blue-100 pt-4 text-xs font-medium text-blue-950 sm:text-sm">
+                        {product.points.map((point) => (
+                          <li key={point} className="flex items-start gap-2">
+                            <CheckCircle2
+                              className={`mt-0.5 h-4 w-4 shrink-0 ${product.checkColor}`}
+                            />
+                            <span>{point}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => scrollToContact(product.planLabel)}
+                      className="mt-6 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border-2 border-blue-600 bg-white px-4 py-2.5 text-xs font-bold text-blue-700 transition-colors duration-150 hover:bg-blue-600 hover:text-white"
+                    >
+                      <span>{product.cta}</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  </article>
+                );
+              })}
+
+              {/* 6th Balanced Ecosystem Bundle Card */}
+              <article className="flex flex-col justify-between rounded-2xl border border-blue-700 bg-gradient-to-br from-blue-900 via-blue-800 to-blue-950 p-6 text-white shadow-xl shadow-blue-900/15 sm:p-7">
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-yellow-400 text-blue-950 shadow-xs">
+                      <Sparkles className="h-5 w-5" />
+                    </span>
+                    <span className="font-mono text-xs font-bold text-amber-300">
+                      ALL-IN-ONE
+                    </span>
+                  </div>
+
+                  <div className="space-y-1">
+                    <h3 className="font-display text-xl font-extrabold text-white">
+                      Full Growth Ecosystem
+                    </h3>
+                    <p className="text-xs font-semibold text-amber-300">
+                      TubeWave + All 5 Products Together
+                    </p>
+                  </div>
+
+                  <p className="text-sm leading-relaxed text-blue-100">
+                    Get a personalized walkthrough of our complete digital marketing suite—from YouTube and Reels automation to Google Business, NFC Reviews, and Meta Ads.
+                  </p>
+
+                  <ul className="space-y-2 border-t border-blue-700/80 pt-4 text-xs font-medium text-blue-50 sm:text-sm">
+                    <li className="flex items-start gap-2">
+                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-yellow-400" />
+                      <span>Tailored bundle pricing for brands &amp; agencies</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-yellow-400" />
+                      <span>Guided setup &amp; onboarding included</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-yellow-400" />
+                      <span>Zero technical experience needed</span>
+                    </li>
+                  </ul>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => scrollToContact('Full Ecosystem Suite (All Products)')}
+                  className="mt-6 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-yellow-400 px-4 py-2.5 text-xs font-extrabold text-blue-950 shadow-md transition-colors duration-150 hover:bg-yellow-300"
+                >
+                  <span>Book Full Suite Demo</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </article>
             </div>
           </div>
         </section>
