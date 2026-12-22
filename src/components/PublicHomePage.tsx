@@ -545,7 +545,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
             className="pointer-events-none absolute -left-32 bottom-0 h-80 w-80 rounded-full bg-blue-400/15 blur-3xl"
           />
 
-          <div className="relative mx-auto max-w-[1200px] px-4 py-12 sm:px-6 lg:py-20">
+          <div className="relative mx-auto max-w-[1200px] px-4 pt-5 pb-10 sm:px-6 sm:pt-7 sm:pb-12 lg:pt-8 lg:pb-14">
             <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-12 lg:gap-12">
               {/* Left Copy & CTAs */}
               <div className="animate-fade-up flex flex-col gap-6 lg:col-span-6">
