@@ -1689,16 +1689,6 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
                     <span>Direct setup support from the DMN Group, India team</span>
                   </li>
                 </ul>
-
-                <p className="pt-2 text-xs text-blue-100">
-                  Prefer email? Write directly to{' '}
-                  <a
-                    href="mailto:impressionschoolsindia@gmail.com"
-                    className="font-mono font-semibold text-yellow-300 underline underline-offset-2 hover:text-yellow-200"
-                  >
-                    impressionschoolsindia@gmail.com
-                  </a>
-                </p>
               </div>
 
               {/* High-Contrast White Form Card (first on mobile, right on desktop) */}
