@@ -251,13 +251,13 @@ export const PublicFooter: React.FC<PublicFooterProps> = ({
             </p>
 
             <a
-              href="mailto:impressionschoolsindia@gmail.com"
+              href="mailto:admin@testdigital.store"
               className="inline-flex items-center gap-2 rounded-xl border border-blue-600/70 bg-blue-950/50 px-3.5 py-2.5 text-xs font-medium text-blue-100 transition-colors hover:border-amber-300/70 hover:text-white"
             >
               <Mail className="h-3.5 w-3.5 shrink-0 text-amber-300" />
               <span className="text-blue-200">Support:</span>
               <span className="font-mono font-semibold text-amber-300 underline decoration-amber-400/60 underline-offset-2">
-                impressionschoolsindia@gmail.com
+                admin@testdigital.store
               </span>
             </a>
           </div>
