@@ -176,6 +176,7 @@ export default function App() {
   const [signingIn, setSigningIn] = useState(false);
   const [syncingLive, setSyncingLive] = useState(false);
   const [missingChannelIds, setMissingChannelIds] = useState<string[]>([]);
+  const [needsYouTubeReauth, setNeedsYouTubeReauth] = useState(false);
   const [channelSearchOpen, setChannelSearchOpen] = useState(false);
   const [sidebarSearchQuery, setSidebarSearchQuery] = useState('');
 
@@ -292,12 +293,16 @@ export default function App() {
   );
 
   const syncLiveYouTubeChannels = useCallback(
-    async (token: string, accountOverride?: UserAccount | null) => {
+    async (
+      token: string,
+      accountOverride?: UserAccount | null,
+      options?: { preserveError?: boolean; emailHint?: string | null }
+    ) => {
       setSyncingLive(true);
       try {
         const acct = accountOverride ?? userAccountRef.current;
         const isAcctAdmin =
-          acct?.role === 'admin' || isSuperAdminEmail(acct?.email);
+          acct?.role === 'admin' || isSuperAdminEmail(acct?.email || options?.emailHint);
         if (acct && !isAcctAdmin && (acct.status !== 'active' || isAccountExpired(acct))) {
           return;
         }
@@ -315,6 +320,10 @@ export default function App() {
             ),
           },
         });
+        setNeedsYouTubeReauth(false);
+        if (data.apiNotice) {
+          setErrorMsg(data.apiNotice);
+        }
         const ownChannels = Array.isArray(data.channels) ? data.channels : [];
         registerChannelTokens(
           token,
@@ -325,6 +334,7 @@ export default function App() {
         if (ownChannels.length > 0) {
           let firstImportedId: string | null = null;
           let importedNewCount = 0;
+          let firstImportError: string | null = null;
           const existingCount = channelsCountRef.current;
           const maxToImport = Math.min(15, Math.max(1, limitCap));
           for (const ch of ownChannels.slice(0, maxToImport)) {
@@ -345,37 +355,62 @@ export default function App() {
               break;
             }
             const channelTok = getAccessTokenForChannel(ch.youtubeChannelId) || token;
-            const imported = await safeFetchJson<{
-              channel: YouTubeChannel;
-              importedPosts?: VideoPost[];
-            }>('/api/youtube/import-channel', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'X-YouTube-Token': channelTok,
-                'X-YouTube-Tokens': JSON.stringify(
-                  allTokens.length > 0 ? allTokens : [channelTok]
-                ),
-              },
-              body: JSON.stringify({
-                channel: ch,
-                importVideos: true,
-                ownershipType: 'self',
-              }),
-            });
-            mergeImportedChannel(
-              imported.channel,
-              Array.isArray(imported.importedPosts) ? imported.importedPosts : []
-            );
-            if (!alreadyConnected) importedNewCount += 1;
-            if (!firstImportedId) firstImportedId = imported.channel.id;
+            try {
+              const imported = await safeFetchJson<{
+                channel: YouTubeChannel;
+                importedPosts?: VideoPost[];
+              }>('/api/youtube/import-channel', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'X-YouTube-Token': channelTok,
+                  'X-YouTube-Tokens': JSON.stringify(
+                    allTokens.length > 0 ? allTokens : [channelTok]
+                  ),
+                },
+                body: JSON.stringify({
+                  channel: ch,
+                  importVideos: true,
+                  ownershipType: 'self',
+                }),
+              });
+              mergeImportedChannel(
+                imported.channel,
+                Array.isArray(imported.importedPosts) ? imported.importedPosts : []
+              );
+              if (!alreadyConnected) importedNewCount += 1;
+              if (!firstImportedId) firstImportedId = imported.channel.id;
+            } catch (importErr) {
+              const apiData =
+                typeof importErr === 'object' && importErr !== null && 'data' in importErr
+                  ? (importErr as { data?: Record<string, unknown> | null }).data
+                  : null;
+              if (apiData?.authExpired || apiData?.insufficientScope) {
+                setNeedsYouTubeReauth(true);
+              }
+              if (!firstImportError) {
+                firstImportError =
+                  importErr instanceof Error
+                    ? importErr.message
+                    : `Unable to import "${ch.name}" from YouTube.`;
+              }
+            }
           }
           if (firstImportedId) {
             setActiveChannelId((prev) => prev || firstImportedId || '');
           }
+          if (firstImportError && !options?.preserveError) {
+            setErrorMsg(firstImportError);
+          }
+        } else if (!data.apiNotice && !options?.preserveError) {
+          const emailLabel = options?.emailHint || acct?.email || 'this Google account';
+          setErrorMsg(
+            `No YouTube channel was found on ${emailLabel}. Make sure you signed in with the Google account that owns your YouTube channel, or click "Reconnect Google" to choose another account and approve YouTube permissions.`
+          );
+          setNeedsYouTubeReauth(true);
         }
 
-        // Verify saved channels still exist publicly on YouTube (safe across Brand/multi-account setups)
+        // Verify saved channels still exist publicly on YouTube
         const savedYouTubeIds = Array.from(
           new Set(
             [
@@ -408,8 +443,30 @@ export default function App() {
         } else {
           setMissingChannelIds([]);
         }
-      } catch {
-        // Silent best-effort sync; user can still search channels temporarily or reconnect
+      } catch (err) {
+        const apiData =
+          typeof err === 'object' && err !== null && 'data' in err
+            ? (err as { data?: Record<string, unknown> | null }).data
+            : null;
+        const apiStatus =
+          typeof err === 'object' && err !== null && 'status' in err
+            ? Number((err as { status?: unknown }).status)
+            : 0;
+        if (
+          apiStatus === 401 ||
+          apiStatus === 403 ||
+          apiData?.authExpired ||
+          apiData?.insufficientScope
+        ) {
+          setNeedsYouTubeReauth(true);
+        }
+        if (!options?.preserveError) {
+          setErrorMsg(
+            err instanceof Error
+              ? err.message
+              : 'Unable to fetch your YouTube channels. Please click "Reconnect Google" and try again.'
+          );
+        }
       } finally {
         setSyncingLive(false);
       }
@@ -548,13 +605,46 @@ export default function App() {
         isAcctAdmin ||
         (loadedAcct.status === 'active' && !isAccountExpired(loadedAcct))
       ) {
-        void syncLiveYouTubeChannels(result.accessToken, loadedAcct);
+        void syncLiveYouTubeChannels(result.accessToken, loadedAcct, {
+          emailHint: result.user.email,
+        });
       }
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : 'Google sign-in failed or was cancelled.'
       );
       throw err;
+    } finally {
+      setSigningIn(false);
+    }
+  }, [syncLiveYouTubeChannels]);
+
+  const handleReconnectYouTube = useCallback(async () => {
+    setSigningIn(true);
+    setErrorMsg(null);
+    setNeedsYouTubeReauth(false);
+    try {
+      const result = await googleSignIn({ forceConsent: true });
+      setAuthUser(result.user);
+      setAccessToken(result.accessToken);
+      let loadedAcct: UserAccount | null = userAccountRef.current;
+      if (result.user.emailVerified) {
+        try {
+          loadedAcct = await ensureUserAccount(result.user, channelsCountRef.current);
+          setUserAccount(loadedAcct);
+        } catch (acctErr) {
+          setErrorMsg(formatFriendlyFirestoreError(acctErr));
+        }
+      }
+      await syncLiveYouTubeChannels(result.accessToken, loadedAcct, {
+        emailHint: result.user.email,
+      });
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Unable to reconnect Google YouTube access.'
+      );
     } finally {
       setSigningIn(false);
     }
@@ -568,6 +658,7 @@ export default function App() {
       }
       setSigningIn(true);
       setErrorMsg(null);
+      setNeedsYouTubeReauth(false);
       try {
         const result = await googleSignIn();
         setAuthUser(result.user);
@@ -590,6 +681,7 @@ export default function App() {
           (loadedAcct.status === 'active' && !isAccountExpired(loadedAcct));
 
         if (canSync) {
+          let importFailed = false;
           try {
             const allToks = getAllAccessTokens();
             const imported = await safeFetchJson<{
@@ -616,13 +708,24 @@ export default function App() {
             );
             setActiveChannelId(imported.channel.id);
           } catch (importErr) {
+            importFailed = true;
+            const apiData =
+              typeof importErr === 'object' && importErr !== null && 'data' in importErr
+                ? (importErr as { data?: Record<string, unknown> | null }).data
+                : null;
+            if (apiData?.authExpired || apiData?.insufficientScope || apiData?.notManaged) {
+              setNeedsYouTubeReauth(true);
+            }
             setErrorMsg(
               importErr instanceof Error
                 ? importErr.message
                 : `Unable to verify ownership of "${selectedChannel.name}". Please sign in with the channel owner Google account.`
             );
           }
-          void syncLiveYouTubeChannels(result.accessToken, loadedAcct);
+          void syncLiveYouTubeChannels(result.accessToken, loadedAcct, {
+            preserveError: importFailed,
+            emailHint: result.user.email,
+          });
         }
       } catch (err) {
         setErrorMsg(
@@ -639,13 +742,21 @@ export default function App() {
   const handleRefreshSync = useCallback(async () => {
     setErrorMsg(null);
     const token = accessToken || (await trySilentYouTubeAuth(authUser?.email));
-    if (token) {
+    if (token && !needsYouTubeReauth) {
       if (!accessToken) setAccessToken(token);
-      await syncLiveYouTubeChannels(token);
+      await syncLiveYouTubeChannels(token, undefined, {
+        emailHint: authUser?.email,
+      });
     } else {
-      await handleSignIn();
+      await handleReconnectYouTube();
     }
-  }, [accessToken, authUser?.email, syncLiveYouTubeChannels, handleSignIn]);
+  }, [
+    accessToken,
+    authUser?.email,
+    needsYouTubeReauth,
+    syncLiveYouTubeChannels,
+    handleReconnectYouTube,
+  ]);
 
   const handleSignOut = async () => {
     await logout();
@@ -656,6 +767,7 @@ export default function App() {
     setAuthUser(null);
     setAccessToken(null);
     setUserAccount(null);
+    setNeedsYouTubeReauth(false);
     setActiveTab('overview');
     try {
       window.localStorage.removeItem(LEGACY_WORKSPACE_STORAGE_KEY);
@@ -668,7 +780,6 @@ export default function App() {
 
   const loadWorkspace = useCallback(async () => {
     setLoading(true);
-    setErrorMsg(null);
     const uid = authUser?.uid || '';
     try {
       if (!uid) {
@@ -1543,7 +1654,7 @@ export default function App() {
             {accessToken && (
               <button
                 type="button"
-                onClick={() => syncLiveYouTubeChannels(accessToken)}
+                onClick={() => void handleRefreshSync()}
                 disabled={syncingLive}
                 title="Sync YouTube"
                 aria-label="Sync YouTube"
@@ -1621,11 +1732,25 @@ export default function App() {
                 <div className="flex-1 leading-relaxed">{errorMsg}</div>
               </div>
               <div className="flex shrink-0 items-center gap-2 self-end sm:self-start">
+                {needsYouTubeReauth && (
+                  <button
+                    type="button"
+                    disabled={signingIn || syncingLive}
+                    onClick={() => void handleReconnectYouTube()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-blue-700 disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <RefreshCw
+                      className={`h-3 w-3 ${signingIn || syncingLive ? 'animate-spin' : ''}`}
+                    />
+                    <span>{signingIn ? 'Reconnecting...' : 'Reconnect Google'}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   aria-label="Dismiss message"
                   onClick={() => {
                     setErrorMsg(null);
+                    setNeedsYouTubeReauth(false);
                   }}
                 >
                   <X className="h-4 w-4 text-red-600" />
