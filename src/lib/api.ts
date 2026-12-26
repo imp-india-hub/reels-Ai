@@ -98,6 +98,11 @@ export async function safeFetchJson<T = unknown>(
           'This channel is not owned by the Google account you signed in with. Please sign in with the channel owner account.'
         );
       }
+      if (res.status === 504) {
+        throw new Error(
+          'The server timed out before completing this request (HTTP 504). Please try again in a moment.'
+        );
+      }
       const titleMatch = rawText.match(/<title>([^<]+)<\/title>/i);
       const htmlHint = titleMatch?.[1]?.trim();
       const statusLabel = res.status ? `HTTP ${res.status}` : 'Network error';
