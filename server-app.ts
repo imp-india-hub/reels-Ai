@@ -2584,7 +2584,11 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
       }
     }
     if (seen.size === 0) {
-      add(getYouTubeToken(req));
+      const fallback = getYouTubeToken(req);
+      // Never send a Firebase ID JWT (three dot-separated segments starting with eyJ) as a YouTube OAuth access token
+      if (fallback && !(fallback.startsWith('eyJ') && fallback.split('.').length === 3)) {
+        add(fallback);
+      }
     }
     return [...seen];
   }
@@ -3005,7 +3009,7 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
 
       await Promise.all(
         tokens.map(async (tok, tokenIdx) => {
-          const [mineRes, managedRes] = await Promise.all([
+          const [initialMineRes, managedRes] = await Promise.all([
             fetchYouTubeChannelPages<YtChannelItem>(
               'https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics,brandingSettings&mine=true&maxResults=50',
               tok,
@@ -3020,11 +3024,34 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
             ),
           ]);
 
+          let mineRes = initialMineRes;
+          if (
+            !mineRes.ok &&
+            (mineRes.status === 400 || mineRes.status === 403) &&
+            !isApiDisabled403(mineRes.errorMessage) &&
+            !/insufficient|scope|ACCESS_TOKEN_SCOPE_INSUFFICIENT/i.test(
+              mineRes.errorMessage || ''
+            )
+          ) {
+            const fallbackMineRes = await fetchYouTubeChannelPages<YtChannelItem>(
+              'https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&mine=true&maxResults=50',
+              tok,
+              9000,
+              3
+            );
+            if (fallbackMineRes.ok) {
+              mineRes = fallbackMineRes;
+            }
+          }
+
           if (mineRes.ok) {
             sawSuccess = true;
             addChannelItems(mineRes.items, tokenIdx === 0 ? 'self' : 'managed');
           } else {
             if (mineRes.status === 403) saw403 = true;
+            console.warn(
+              `[youtube/my-channels] mine=true failed (${mineRes.status}): ${mineRes.errorMessage || 'unknown'}`
+            );
             upstreamErrors.push({
               status: mineRes.status,
               message:
@@ -3041,17 +3068,28 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
 
       if (!sawSuccess) {
         const firstErr = upstreamErrors[0];
-        if (saw403 && isApiDisabled403(firstErr?.message)) {
+        const firstMsg = firstErr?.message || 'Failed to load your YouTube channels.';
+        if (saw403 && isApiDisabled403(firstMsg)) {
           res.json({
             channels: [],
             apiNotice:
-              'YouTube Data API v3 is not enabled yet on Google Cloud project 959233333082, so private account channel listing is blocked. Temporary channel search still works above, or enable YouTube Data API v3 in Google Cloud Console for owned channel sync.',
+              'YouTube Data API v3 is not enabled yet on Google Cloud project 959233333082, so private account channel listing is blocked. Enable YouTube Data API v3 in Google Cloud Console for owned channel sync.',
             enableApiUrl: ENABLE_YT_API_URL,
           });
           return;
         }
+        const isInsufficientScope = /insufficient|scope|ACCESS_TOKEN_SCOPE_INSUFFICIENT/i.test(
+          firstMsg
+        );
+        const isAuthExpired = firstErr?.status === 401;
         res.status(firstErr?.status || 500).json({
-          error: firstErr?.message || 'Failed to load your YouTube channels.',
+          error: isInsufficientScope
+            ? 'Your Google login is missing YouTube access permissions. Click "Reconnect Google" and make sure all YouTube permission boxes are checked.'
+            : isAuthExpired
+              ? 'Your Google YouTube session expired. Click "Reconnect Google" to refresh access.'
+              : firstMsg,
+          authExpired: isAuthExpired,
+          insufficientScope: isInsufficientScope,
         });
         return;
       }
