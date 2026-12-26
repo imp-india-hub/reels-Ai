@@ -1,8 +1,10 @@
 import React from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   RefreshCw,
   ShieldCheck,
+  Trash2,
   UserCheck,
   Users,
 } from 'lucide-react';
@@ -12,40 +14,51 @@ interface AuthorizedChannelsPanelProps {
   channels: YouTubeChannel[];
   activeChannelId: string;
   syncingLive: boolean;
+  missingChannelIds?: string[];
   hasChannelLiveToken: (channel: YouTubeChannel) => boolean;
   onSelectChannel: (channelId: string) => void;
   onConnectManagedChannel: () => void;
   onConnectDifferentAccount: () => void;
   onRefreshSync?: () => void;
   onUpdateChannelOwnership?: (channelId: string, ownershipType: 'self' | 'managed') => void;
+  onRemoveChannel?: (channelId: string) => void;
 }
 
 export const AuthorizedChannelsPanel: React.FC<AuthorizedChannelsPanelProps> = ({
   channels,
   activeChannelId,
   syncingLive,
+  missingChannelIds = [],
   hasChannelLiveToken,
   onSelectChannel,
   onConnectManagedChannel,
   onConnectDifferentAccount,
   onRefreshSync,
   onUpdateChannelOwnership,
+  onRemoveChannel,
 }) => {
   const selfChannels = channels.filter((c) => c.ownershipType !== 'managed');
   const managedChannels = channels.filter((c) => c.ownershipType === 'managed');
+  const missingSet = new Set(missingChannelIds);
+  const missingChannelsCount = channels.filter(
+    (c) => Boolean(c.youtubeChannelId && missingSet.has(c.youtubeChannelId))
+  ).length;
 
   const renderChannelCard = (ch: YouTubeChannel) => {
     const isActive = ch.id === activeChannelId;
     const isManaged = ch.ownershipType === 'managed';
+    const isMissing = Boolean(ch.youtubeChannelId && missingSet.has(ch.youtubeChannelId));
     const liveReady = hasChannelLiveToken(ch);
 
     return (
       <div
         key={ch.id}
         className={`flex flex-col justify-between gap-3 rounded-xl border p-3.5 transition-colors ${
-          isActive
-            ? 'border-blue-600 bg-blue-50/40'
-            : 'border-slate-200 bg-white hover:border-slate-300'
+          isMissing
+            ? 'border-amber-300 bg-amber-50/50'
+            : isActive
+              ? 'border-blue-600 bg-blue-50/40'
+              : 'border-slate-200 bg-white hover:border-slate-300'
         }`}
       >
         <button
@@ -64,10 +77,17 @@ export const AuthorizedChannelsPanel: React.FC<AuthorizedChannelsPanelProps> = (
               <p className="truncate text-sm font-semibold text-slate-900">
                 {ch.name}
               </p>
-              {isActive && (
-                <span className="shrink-0 text-[11px] font-bold text-blue-700">
-                  Active
+              {isMissing ? (
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-amber-300 bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
+                  <AlertTriangle className="h-3 w-3 text-amber-700" />
+                  Missing on YouTube
                 </span>
+              ) : (
+                isActive && (
+                  <span className="shrink-0 text-[11px] font-bold text-blue-700">
+                    Active
+                  </span>
+                )
               )}
             </div>
             <p className="truncate font-mono text-[11px] text-slate-500">
@@ -103,18 +123,29 @@ export const AuthorizedChannelsPanel: React.FC<AuthorizedChannelsPanelProps> = (
             )}
           </button>
 
-          <span
-            className={`inline-flex items-center gap-1 font-medium ${
-              liveReady ? 'text-emerald-700' : 'text-slate-500'
-            }`}
-          >
-            <CheckCircle2
-              className={`h-3.5 w-3.5 ${
-                liveReady ? 'text-emerald-600' : 'text-slate-400'
+          {isMissing && onRemoveChannel ? (
+            <button
+              type="button"
+              onClick={() => onRemoveChannel(ch.id)}
+              className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-600 transition-colors hover:bg-red-50"
+            >
+              <Trash2 className="h-3 w-3" />
+              <span>Remove</span>
+            </button>
+          ) : (
+            <span
+              className={`inline-flex items-center gap-1 font-medium ${
+                liveReady ? 'text-emerald-700' : 'text-slate-500'
               }`}
-            />
-            <span>{liveReady ? 'Live Ready' : 'Synced'}</span>
-          </span>
+            >
+              <CheckCircle2
+                className={`h-3.5 w-3.5 ${
+                  liveReady ? 'text-emerald-600' : 'text-slate-400'
+                }`}
+              />
+              <span>{liveReady ? 'Live Ready' : 'Synced'}</span>
+            </span>
+          )}
         </div>
       </div>
     );
@@ -153,6 +184,21 @@ export const AuthorizedChannelsPanel: React.FC<AuthorizedChannelsPanelProps> = (
           </button>
         )}
       </div>
+
+      {missingChannelsCount > 0 && (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+          <p className="leading-snug">
+            <span className="font-bold">
+              {missingChannelsCount} channel{missingChannelsCount > 1 ? 's' : ''} not found on YouTube.
+            </span>{' '}
+            If deleted or removed on YouTube, click <span className="font-semibold">Remove</span> on the highlighted card below to clean up your Studio.
+          </p>
+        </div>
+      )}
 
       {/* Self Authorized Section */}
       <div className="space-y-2.5">
