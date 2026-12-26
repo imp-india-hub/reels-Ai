@@ -4519,6 +4519,68 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
     }
   );
 
+  // 11c. Verify which saved YouTube channel IDs still exist publicly (prevents false positives across Brand/multi-account channels)
+  app.post('/api/youtube/check-channels', async (req: Request, res: Response) => {
+    const token = getYouTubeToken(req);
+    if (!token) {
+      res.status(401).json({ error: 'Authorization Bearer token required.' });
+      return;
+    }
+
+    const body = req.body as { channelIds?: unknown };
+    const rawIds = Array.isArray(body.channelIds) ? body.channelIds : [];
+    const uniqueIds = Array.from(
+      new Set(
+        rawIds
+          .map((id) => String(id || '').trim())
+          .filter((id) => /^UC[a-zA-Z0-9_-]{20,}$/.test(id))
+      )
+    ).slice(0, 50);
+
+    if (uniqueIds.length === 0) {
+      res.json({ ok: true, existingIds: [], missingIds: [] });
+      return;
+    }
+
+    try {
+      const checkRes = await fetch(
+        `https://www.googleapis.com/youtube/v3/channels?part=id&maxResults=50&id=${encodeURIComponent(
+          uniqueIds.join(',')
+        )}`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      const parsed = await safeParseUpstreamJson<{
+        items?: Array<{ id?: string }>;
+      }>(checkRes);
+
+      if (!parsed.ok) {
+        res.status(parsed.status).json({
+          error:
+            parsed.errorMessage ||
+            'Unable to verify saved YouTube channels right now.',
+        });
+        return;
+      }
+
+      const existingSet = new Set(
+        (parsed.data?.items || [])
+          .map((item) => (typeof item.id === 'string' ? item.id.trim() : ''))
+          .filter(Boolean)
+      );
+      const existingIds = uniqueIds.filter((id) => existingSet.has(id));
+      const missingIds = uniqueIds.filter((id) => !existingSet.has(id));
+
+      res.json({ ok: true, existingIds, missingIds });
+    } catch (err) {
+      res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to check YouTube channel status.',
+      });
+    }
+  });
+
   // 12. AI Channel SEO Audit & Rewrite Suggestions
   app.post('/api/ai/audit-channel', async (req: Request, res: Response) => {
     try {
