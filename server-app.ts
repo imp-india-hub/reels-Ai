@@ -3328,7 +3328,7 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
         if (ownership.saw401) {
           res.status(401).json({
             error:
-              'Your Google YouTube session expired. Please re-authorize the account or Brand Account channel and try again.',
+              'Your Google YouTube session expired. Please sign in again with the channel owner account.',
             authExpired: true,
           });
           return;
@@ -3362,7 +3362,7 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
 
       res.status(422).json({
         error:
-          'This channel was not found on the Google profile you selected. If it is a Brand Account channel, click "Select Brand Account" and choose the Brand Account name in Google\'s popup. Channels shared only via YouTube Studio → Settings → Permissions (without Brand Account ownership) are blocked by YouTube\'s API.',
+          'This channel is not owned by the signed-in Google account. TubeWave Studio currently supports direct sign-in with the YouTube channel owner account only.',
         notManaged: true,
         ownedChannelCount: ownership.ownedIds.size,
       });
