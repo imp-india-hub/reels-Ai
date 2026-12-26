@@ -157,13 +157,17 @@ function formatGoogleAuthError(err: unknown): Error {
   return new Error('Google sign-in failed or was cancelled.');
 }
 
-export const googleSignIn = async (): Promise<{
+export const googleSignIn = async (options?: {
+  forceConsent?: boolean;
+}): Promise<{
   user: User;
   accessToken: string;
 }> => {
   try {
     isSigningIn = true;
-    const provider = createGoogleProvider();
+    const provider = createGoogleProvider(
+      options?.forceConsent ? 'consent select_account' : 'select_account'
+    );
     const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
