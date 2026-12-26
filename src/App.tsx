@@ -180,6 +180,7 @@ export default function App() {
   const [, setTokenVersion] = useState(0);
   const [signingIn, setSigningIn] = useState(false);
   const [syncingLive, setSyncingLive] = useState(false);
+  const [missingChannelIds, setMissingChannelIds] = useState<string[]>([]);
   const [channelSearchOpen, setChannelSearchOpen] = useState(false);
   const [sidebarSearchQuery, setSidebarSearchQuery] = useState('');
 
@@ -377,6 +378,40 @@ export default function App() {
           if (firstImportedId) {
             setActiveChannelId((prev) => prev || firstImportedId || '');
           }
+        }
+
+        // Verify saved channels still exist publicly on YouTube (safe across Brand/multi-account setups)
+        const savedYouTubeIds = Array.from(
+          new Set(
+            [
+              ...channelsRef.current.map((c) => c.youtubeChannelId || ''),
+              ...ownChannels.map((c) => c.youtubeChannelId || ''),
+            ]
+              .map((id) => id.trim())
+              .filter((id) => /^UC[a-zA-Z0-9_-]{20,}$/.test(id))
+          )
+        );
+        if (savedYouTubeIds.length > 0) {
+          try {
+            const check = await safeFetchJson<{
+              ok?: boolean;
+              missingIds?: string[];
+            }>('/api/youtube/check-channels', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'X-YouTube-Token': token,
+              },
+              body: JSON.stringify({ channelIds: savedYouTubeIds }),
+            });
+            if (check.ok && Array.isArray(check.missingIds)) {
+              setMissingChannelIds(check.missingIds);
+            }
+          } catch {
+            // Leave existing status unchanged if the existence check fails
+          }
+        } else {
+          setMissingChannelIds([]);
         }
       } catch {
         // Silent best-effort sync; user can still search channels temporarily or reconnect
@@ -1098,14 +1133,18 @@ export default function App() {
   );
 
   const handleDeleteChannel = async (channelId: string) => {
+    const targetYtId = workspace.channels.find((c) => c.id === channelId)?.youtubeChannelId;
     updateWorkspace((prev) => {
       const remainingChannels = prev.channels.filter((c) => c.id !== channelId);
       const remainingPosts = prev.posts.filter((p) => p.channelId !== channelId);
-      if (activeChannelId === channelId && remainingChannels[0]) {
-        setActiveChannelId(remainingChannels[0].id);
+      if (activeChannelId === channelId) {
+        setActiveChannelId(remainingChannels[0]?.id || '');
       }
       return { channels: remainingChannels, posts: remainingPosts };
     });
+    if (targetYtId) {
+      setMissingChannelIds((prev) => prev.filter((id) => id !== targetYtId));
+    }
     setActiveTab('overview');
     safeFetchJson(`/api/channels/${channelId}`, { method: 'DELETE' }).catch(() => {});
   };
@@ -1224,6 +1263,9 @@ export default function App() {
             );
             const renderSidebarItem = (ch: YouTubeChannel) => {
               const isSelected = !temporaryPreview && activeChannel?.id === ch.id;
+              const isMissing = Boolean(
+                ch.youtubeChannelId && missingChannelIds.includes(ch.youtubeChannelId)
+              );
               return (
                 <button
                   key={ch.id}
@@ -1235,9 +1277,11 @@ export default function App() {
                     setMobileMenuOpen(false);
                   }}
                   className={`flex w-full items-center gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors ${
-                    isSelected
-                      ? 'border-blue-500 bg-blue-50/70 text-blue-950'
-                      : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
+                    isMissing
+                      ? 'border-amber-300 bg-amber-50/70 text-amber-950'
+                      : isSelected
+                        ? 'border-blue-500 bg-blue-50/70 text-blue-950'
+                        : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
                   }`}
                 >
                   <img
@@ -1247,7 +1291,14 @@ export default function App() {
                     className="h-6 w-6 shrink-0 rounded-full border border-slate-200 object-cover bg-slate-100"
                   />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-xs font-semibold">{ch.name}</p>
+                    <div className="flex items-center justify-between gap-1">
+                      <p className="truncate text-xs font-semibold">{ch.name}</p>
+                      {isMissing && (
+                        <span className="shrink-0 rounded bg-amber-200/80 px-1 py-0.5 text-[9px] font-bold text-amber-950">
+                          Missing
+                        </span>
+                      )}
+                    </div>
                     <p className="truncate font-mono text-[10px] text-slate-500">
                       {ch.handle}
                     </p>
@@ -1761,6 +1812,8 @@ export default function App() {
               channels={workspace.channels}
               activeChannelId={activeChannelId}
               syncingLive={syncingLive}
+              missingChannelIds={missingChannelIds}
+              onRemoveChannel={(channelId) => void handleDeleteChannel(channelId)}
               hasChannelLiveToken={(ch) =>
                 Boolean(
                   getAccessTokenForChannel(ch.youtubeChannelId) ||
@@ -1797,6 +1850,8 @@ export default function App() {
                   channels={workspace.channels}
                   activeChannelId={activeChannel.id}
                   syncingLive={syncingLive}
+                  missingChannelIds={missingChannelIds}
+                  onRemoveChannel={(channelId) => void handleDeleteChannel(channelId)}
                   hasChannelLiveToken={(ch) =>
                     Boolean(
                       getAccessTokenForChannel(ch.youtubeChannelId) ||
@@ -1936,6 +1991,10 @@ export default function App() {
                 <ChannelSettings
                   channel={activeChannel}
                   totalChannels={workspace.channels.length}
+                  isMissingOnYouTube={Boolean(
+                    activeChannel.youtubeChannelId &&
+                      missingChannelIds.includes(activeChannel.youtubeChannelId)
+                  )}
                   accessToken={
                     getAccessTokenForChannel(activeChannel?.youtubeChannelId) || accessToken
                   }
