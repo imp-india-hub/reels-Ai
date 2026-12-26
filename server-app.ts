@@ -1035,31 +1035,68 @@ function isTransientGeminiError(err: unknown): boolean {
     msg.includes('high demand') ||
     msg.includes('overloaded') ||
     msg.includes('429') ||
-    msg.includes('RESOURCE_EXHAUSTED')
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.includes('GEMINI_TIMEOUT') ||
+    msg.includes('DEADLINE_EXCEEDED') ||
+    msg.includes('504')
   );
+}
+
+async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`GEMINI_TIMEOUT:${label}`)), ms);
+  });
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+    promise.catch(() => {});
+  }
 }
 
 async function generateContentWithFallback(
   ai: GoogleGenAI,
-  params: Omit<Parameters<GoogleGenAI['models']['generateContent']>[0], 'model'>
+  params: Omit<Parameters<GoogleGenAI['models']['generateContent']>[0], 'model'>,
+  options?: { perAttemptTimeoutMs?: number; maxTotalMs?: number; fastFallback?: boolean }
 ) {
-  const attempts: Array<{ model: string; delayMs: number }> = [
-    { model: 'gemini-4-hydrogen', delayMs: 0 },
-    { model: 'gemini-4-hydrogen', delayMs: 600 },
-    { model: 'gemini-helium', delayMs: 300 },
-    { model: 'gemini-3.5-flash-lite', delayMs: 300 },
-  ];
+  const perAttemptTimeoutMs = options?.perAttemptTimeoutMs ?? 12000;
+  const maxTotalMs = options?.maxTotalMs ?? 45000;
+  const startedAt = Date.now();
+  const attempts: Array<{ model: string; delayMs: number }> = options?.fastFallback
+    ? [
+        { model: 'gemini-3.5-flash-lite', delayMs: 0 },
+        { model: 'gemini-helium', delayMs: 150 },
+        { model: 'gemini-4-hydrogen', delayMs: 150 },
+      ]
+    : [
+        { model: 'gemini-4-hydrogen', delayMs: 0 },
+        { model: 'gemini-helium', delayMs: 250 },
+        { model: 'gemini-3.5-flash-lite', delayMs: 250 },
+      ];
 
   let lastErr: unknown;
   for (const attempt of attempts) {
+    const remainingMs = maxTotalMs - (Date.now() - startedAt);
+    if (remainingMs <= 1500) {
+      break;
+    }
     if (attempt.delayMs > 0) {
       await new Promise((resolve) => setTimeout(resolve, attempt.delayMs));
     }
     try {
-      return await ai.models.generateContent({
-        ...params,
-        model: attempt.model,
-      });
+      const attemptMs = Math.max(
+        2000,
+        Math.min(perAttemptTimeoutMs, maxTotalMs - (Date.now() - startedAt))
+      );
+      return await withTimeout(
+        ai.models.generateContent({
+          ...params,
+          model: attempt.model,
+        }),
+        attemptMs,
+        attempt.model
+      );
     } catch (err) {
       lastErr = err;
       if (!isTransientGeminiError(err)) {
@@ -1067,7 +1104,7 @@ async function generateContentWithFallback(
       }
     }
   }
-  throw lastErr;
+  throw lastErr || new Error('AI request timed out. Please try again.');
 }
 
 export function getSeedData(): WorkspaceData {
@@ -1433,6 +1470,13 @@ function formatGeminiError(err: unknown): { status: number; message: string } {
       status: 503,
       message:
         'The AI service is temporarily busy due to high demand. Please wait a few seconds and try again.',
+    };
+  }
+  if (msg.includes('GEMINI_TIMEOUT') || msg.includes('DEADLINE_EXCEEDED')) {
+    return {
+      status: 504,
+      message:
+        'The SEO audit took longer than expected and timed out. Please try again in a few seconds.',
     };
   }
   return { status: 500, message: msg || 'Unexpected AI service error' };
@@ -4776,52 +4820,56 @@ Rules:
 - Provide 4 to 6 concrete audit checks covering description SEO, keywords, language/country targeting, banner/trailer branding, and upload positioning.
 - Provide 3 short reminders for manual YouTube Studio updates (things the API cannot modify like banner image, @handle/links, and channel trailer).`;
 
-      const response = await generateContentWithFallback(ai, {
-        contents: prompt,
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              score: { type: Type.INTEGER },
-              summary: { type: Type.STRING },
-              checks: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    label: { type: Type.STRING },
-                    status: { type: Type.STRING },
-                    detail: { type: Type.STRING },
-                    fix: { type: Type.STRING },
+      const response = await generateContentWithFallback(
+        ai,
+        {
+          contents: prompt,
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                score: { type: Type.INTEGER },
+                summary: { type: Type.STRING },
+                checks: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      label: { type: Type.STRING },
+                      status: { type: Type.STRING },
+                      detail: { type: Type.STRING },
+                      fix: { type: Type.STRING },
+                    },
+                    required: ['label', 'status', 'detail', 'fix'],
                   },
-                  required: ['label', 'status', 'detail', 'fix'],
+                },
+                suggestedDescription: { type: Type.STRING },
+                suggestedKeywords: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+                suggestedDefaultLanguage: { type: Type.STRING },
+                suggestedCountry: { type: Type.STRING },
+                manualStudioReminders: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
                 },
               },
-              suggestedDescription: { type: Type.STRING },
-              suggestedKeywords: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-              },
-              suggestedDefaultLanguage: { type: Type.STRING },
-              suggestedCountry: { type: Type.STRING },
-              manualStudioReminders: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-              },
+              required: [
+                'score',
+                'summary',
+                'checks',
+                'suggestedDescription',
+                'suggestedKeywords',
+                'suggestedDefaultLanguage',
+                'manualStudioReminders',
+              ],
             },
-            required: [
-              'score',
-              'summary',
-              'checks',
-              'suggestedDescription',
-              'suggestedKeywords',
-              'suggestedDefaultLanguage',
-              'manualStudioReminders',
-            ],
           },
         },
-      });
+        { fastFallback: true, perAttemptTimeoutMs: 7500, maxTotalMs: 24000 }
+      );
 
       const rawText = response.text || '{}';
       const parsed = JSON.parse(rawText) as {
