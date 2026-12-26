@@ -181,6 +181,9 @@ export default function App() {
   const [signingIn, setSigningIn] = useState(false);
   const [syncingLive, setSyncingLive] = useState(false);
   const [missingChannelIds, setMissingChannelIds] = useState<string[]>([]);
+  const [pendingBrandChannels, setPendingBrandChannels] = useState<
+    Array<{ youtubeChannelId: string; name: string }>
+  >([]);
   const [channelSearchOpen, setChannelSearchOpen] = useState(false);
   const [sidebarSearchQuery, setSidebarSearchQuery] = useState('');
 
@@ -550,9 +553,14 @@ export default function App() {
         // Import pre-selected channels chosen by user prior to login
         if (Array.isArray(preSelectedChannels) && preSelectedChannels.length > 0) {
           const allToks = getAllAccessTokens();
-          let anyImported = false;
-          let notManagedMsg: string | null = null;
-          for (const item of preSelectedChannels) {
+          let needsBrandAuth: PreSelectedChannel[] = [];
+          let otherImportErr: string | null = null;
+
+          const tryImportChannel = async (
+            item: PreSelectedChannel,
+            primaryTok: string
+          ): Promise<{ ok: boolean; notManaged?: boolean; error?: string }> => {
+            const tokensList = getAllAccessTokens();
             try {
               const imported = await safeFetchJson<{
                 channel: YouTubeChannel;
@@ -561,9 +569,9 @@ export default function App() {
                 method: 'POST',
                 headers: {
                   'Content-Type': 'application/json',
-                  'X-YouTube-Token': result.accessToken,
+                  'X-YouTube-Token': primaryTok,
                   'X-YouTube-Tokens': JSON.stringify(
-                    allToks.length > 0 ? allToks : [result.accessToken]
+                    tokensList.length > 0 ? tokensList : [primaryTok]
                   ),
                 },
                 body: JSON.stringify({
@@ -577,16 +585,56 @@ export default function App() {
                 Array.isArray(imported.importedPosts) ? imported.importedPosts : []
               );
               setActiveChannelId((prev) => prev || imported.channel.id);
-              anyImported = true;
+              return { ok: true };
             } catch (importErr) {
-              notManagedMsg =
-                importErr instanceof Error
-                  ? importErr.message
-                  : 'We do not found you managed or hold the channels , Try Tube wave later';
+              const apiData =
+                typeof importErr === 'object' && importErr !== null && 'data' in importErr
+                  ? (importErr as { data?: Record<string, unknown> | null }).data
+                  : null;
+              if (apiData?.notManaged) {
+                return { ok: false, notManaged: true };
+              }
+              return {
+                ok: false,
+                error:
+                  importErr instanceof Error
+                    ? importErr.message
+                    : 'Unable to import the selected YouTube channel.',
+              };
+            }
+          };
+
+          for (const item of preSelectedChannels) {
+            const outcome = await tryImportChannel(
+              item,
+              allToks[0] || result.accessToken
+            );
+            if (!outcome.ok) {
+              if (outcome.notManaged) {
+                needsBrandAuth.push(item);
+              } else if (outcome.error) {
+                otherImportErr = outcome.error;
+              }
             }
           }
-          if (notManagedMsg) {
-            setErrorMsg(notManagedMsg);
+
+          if (needsBrandAuth.length > 0) {
+            setPendingBrandChannels(
+              needsBrandAuth.map((c) => ({
+                youtubeChannelId: c.channel.youtubeChannelId,
+                name: c.channel.name,
+              }))
+            );
+            const names = needsBrandAuth.map((c) => c.channel.name).join(', ');
+            setErrorMsg(
+              `Signed in! Next, click "Select Brand Account" to pick "${names}" in Google's channel chooser.`
+            );
+          } else if (otherImportErr) {
+            setPendingBrandChannels([]);
+            setErrorMsg(otherImportErr);
+          } else {
+            setPendingBrandChannels([]);
+            setErrorMsg(null);
           }
         }
 
@@ -638,6 +686,12 @@ export default function App() {
         .map((c) => c.youtubeChannelId)
         .filter(Boolean);
       registerChannelTokens(channelToken, discoveredIds);
+      if (discoveredIds.length > 0) {
+        const discoveredSet = new Set(discoveredIds);
+        setPendingBrandChannels((prev) =>
+          prev.filter((p) => !discoveredSet.has(p.youtubeChannelId))
+        );
+      }
       setTokenVersion((v) => v + 1);
 
       const acct = userAccountRef.current;
@@ -742,6 +796,7 @@ export default function App() {
     setAuthUser(null);
     setAccessToken(null);
     setUserAccount(null);
+    setPendingBrandChannels([]);
     setActiveTab('overview');
     try {
       window.localStorage.removeItem(LEGACY_WORKSPACE_STORAGE_KEY);
@@ -1751,12 +1806,118 @@ export default function App() {
           )}
 
           {errorMsg && (
-            <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
-              <div className="flex-1">{errorMsg}</div>
-              <button type="button" onClick={() => setErrorMsg(null)}>
-                <X className="h-4 w-4 text-red-600" />
-              </button>
+            <div
+              className={`mb-5 flex flex-col gap-2.5 rounded-xl border px-4 py-3 text-xs sm:flex-row sm:items-center ${
+                pendingBrandChannels.length > 0
+                  ? 'border-indigo-200 bg-indigo-50 text-indigo-950'
+                  : 'border-red-200 bg-red-50 text-red-800'
+              }`}
+            >
+              <div className="flex flex-1 items-start gap-2.5">
+                {pendingBrandChannels.length > 0 ? (
+                  <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-indigo-700" />
+                ) : (
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+                )}
+                <div className="flex-1 leading-relaxed">{errorMsg}</div>
+              </div>
+              <div className="flex shrink-0 items-center gap-2 self-end sm:self-center">
+                {pendingBrandChannels.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      // Call synchronously from click event so browsers never block the Google popup
+                      connectManagedYouTubeChannel()
+                        .then(async ({ accessToken: brandToken }) => {
+                          setErrorMsg(null);
+                          const mineData = await safeFetchJson<{
+                            channels?: YouTubeSearchChannelResult[];
+                          }>('/api/youtube/my-channels', {
+                            headers: { 'X-YouTube-Token': brandToken },
+                          });
+                          const discovered = Array.isArray(mineData.channels)
+                            ? mineData.channels
+                            : [];
+                          const discoveredIds = discovered
+                            .map((c) => c.youtubeChannelId)
+                            .filter(Boolean);
+                          registerChannelTokens(brandToken, discoveredIds);
+                          setTokenVersion((v) => v + 1);
+                          if (discoveredIds.length > 0) {
+                            const discoveredSet = new Set(discoveredIds);
+                            const remaining = pendingBrandChannels.filter(
+                              (p) => !discoveredSet.has(p.youtubeChannelId)
+                            );
+                            setPendingBrandChannels(remaining);
+                            if (remaining.length > 0) {
+                              const pickedNames = discovered.map((c) => c.name).join(', ');
+                              const missingNames = remaining.map((c) => c.name).join(', ');
+                              setErrorMsg(
+                                `Google returned "${pickedNames}", not "${missingNames}". Click "Select Brand Account" and choose the Brand Account name instead of your personal profile.`
+                              );
+                            }
+                          } else {
+                            setErrorMsg(
+                              'No YouTube channels were found on that Google selection. Make sure you pick the Brand Account name (note: YouTube Studio Permissions alone are blocked by YouTube\'s API).'
+                            );
+                          }
+                          for (const ch of discovered.slice(0, 15)) {
+                            const imported = await safeFetchJson<{
+                              channel: YouTubeChannel;
+                              importedPosts?: VideoPost[];
+                            }>('/api/youtube/import-channel', {
+                              method: 'POST',
+                              headers: {
+                                'Content-Type': 'application/json',
+                                'X-YouTube-Token': brandToken,
+                                'X-YouTube-Tokens': JSON.stringify(getAllAccessTokens()),
+                              },
+                              body: JSON.stringify({
+                                channel: ch,
+                                importVideos: true,
+                                ownershipType: 'managed',
+                              }),
+                            });
+                            mergeImportedChannel(
+                              imported.channel,
+                              Array.isArray(imported.importedPosts)
+                                ? imported.importedPosts
+                                : []
+                            );
+                            setActiveChannelId((prev) => prev || imported.channel.id);
+                          }
+                        })
+                        .catch((e) => {
+                          setErrorMsg(
+                            e instanceof Error
+                              ? e.message
+                              : 'Unable to open Google Brand Account selector.'
+                          );
+                        });
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-700 px-3.5 py-2 text-[11px] font-semibold text-white hover:bg-indigo-800 whitespace-nowrap"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    <span>Select Brand Account</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label="Dismiss message"
+                  onClick={() => {
+                    setErrorMsg(null);
+                    setPendingBrandChannels([]);
+                  }}
+                >
+                  <X
+                    className={`h-4 w-4 ${
+                      pendingBrandChannels.length > 0
+                        ? 'text-indigo-700'
+                        : 'text-red-600'
+                    }`}
+                  />
+                </button>
+              </div>
             </div>
           )}
 

@@ -95,7 +95,7 @@ export async function safeFetchJson<T = unknown>(
     } catch {
       if (urlStr.includes('/api/youtube/import-channel') && res.status === 403) {
         throw new Error(
-          'We do not found you managed or hold the channels , Try Tube wave later'
+          'This channel was not authorized on the Google profile you selected. Click "Select Brand Account" and pick the Brand Account name in Google\'s popup.'
         );
       }
       const titleMatch = rawText.match(/<title>([^<]+)<\/title>/i);

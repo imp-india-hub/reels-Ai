@@ -9,7 +9,12 @@ import {
 } from 'lucide-react';
 import type { VideoPost, YouTubeChannel, YouTubeSearchChannelResult } from '../types';
 import { safeFetchJson } from '../lib/api';
-import { getAccessTokenForChannel, getAllAccessTokens } from '../lib/youtubeAuth';
+import {
+  connectManagedYouTubeChannel,
+  getAccessTokenForChannel,
+  getAllAccessTokens,
+  registerChannelTokens,
+} from '../lib/youtubeAuth';
 
 interface ChannelSearchModalProps {
   open: boolean;
@@ -36,6 +41,11 @@ export const ChannelSearchModal: React.FC<ChannelSearchModalProps> = ({
   const [results, setResults] = useState<YouTubeSearchChannelResult[]>([]);
   const [hasSearched, setHasSearched] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [notManagedTarget, setNotManagedTarget] = useState<{
+    channel: YouTubeSearchChannelResult;
+    ownershipType: 'self' | 'managed';
+  } | null>(null);
+  const [authorizingBrand, setAuthorizingBrand] = useState(false);
   const [apiNotice, setApiNotice] = useState<string | null>(null);
   const [enableApiUrl, setEnableApiUrl] = useState<string | null>(null);
   const searchSeqRef = useRef(0);
@@ -49,9 +59,11 @@ export const ChannelSearchModal: React.FC<ChannelSearchModalProps> = ({
     if (open) {
       setQuery(initialQuery);
       setErrorMsg(null);
+      setNotManagedTarget(null);
     } else {
       setResults([]);
       setHasSearched(false);
+      setNotManagedTarget(null);
     }
   }, [open, initialQuery]);
 
@@ -116,6 +128,7 @@ export const ChannelSearchModal: React.FC<ChannelSearchModalProps> = ({
   ) => {
     setOpeningId(ch.youtubeChannelId);
     setErrorMsg(null);
+    setNotManagedTarget(null);
     const channelTok = getAccessTokenForChannel(ch.youtubeChannelId) || accessToken;
     const allTokens = getAllAccessTokens();
 
@@ -144,7 +157,89 @@ export const ChannelSearchModal: React.FC<ChannelSearchModalProps> = ({
       );
       onClose();
     } catch (err) {
+      const apiData =
+        typeof err === 'object' && err !== null && 'data' in err
+          ? (err as { data?: Record<string, unknown> | null }).data
+          : null;
+      if (apiData?.notManaged) {
+        setNotManagedTarget({ channel: ch, ownershipType });
+      }
       setErrorMsg(err instanceof Error ? err.message : 'Failed to add channel.');
+    } finally {
+      setOpeningId(null);
+    }
+  };
+
+  const handleAuthorizeBrandForChannel = async (
+    targetChannel: YouTubeSearchChannelResult,
+    ownershipType: 'self' | 'managed'
+  ) => {
+    setNotManagedTarget({ channel: targetChannel, ownershipType });
+    setAuthorizingBrand(true);
+    setErrorMsg(null);
+    // Launch synchronously inside the click handler so browsers do not block Google's popup.
+    connectManagedYouTubeChannel()
+      .then(async ({ accessToken: brandToken }) => {
+        const mineData = await safeFetchJson<{
+          channels?: YouTubeSearchChannelResult[];
+        }>('/api/youtube/my-channels', {
+          headers: { 'X-YouTube-Token': brandToken },
+        });
+        const discovered = Array.isArray(mineData.channels) ? mineData.channels : [];
+        const discoveredIds = discovered.map((c) => c.youtubeChannelId).filter(Boolean);
+        registerChannelTokens(brandToken, discoveredIds);
+
+        if (!discoveredIds.includes(targetChannel.youtubeChannelId)) {
+          const pickedNames = discovered.map((c) => c.name).join(', ');
+          setNotManagedTarget({ channel: targetChannel, ownershipType });
+          setErrorMsg(
+            pickedNames
+              ? `Google returned "${pickedNames}", not "${targetChannel.name}". Click "Select Brand Account" and choose the "${targetChannel.name}" Brand Account inside Google's popup (not your personal profile).`
+              : `No YouTube channels were returned for that selection. Choose the "${targetChannel.name}" Brand Account inside Google's popup (note: YouTube Studio Permissions alone cannot authorize third-party apps).`
+          );
+          return;
+        }
+        await handleAddAsOwnership(targetChannel, ownershipType);
+      })
+      .catch((err) => {
+        setErrorMsg(
+          err instanceof Error
+            ? err.message
+            : 'Unable to authorize the Brand Account channel.'
+        );
+      })
+      .finally(() => {
+        setAuthorizingBrand(false);
+      });
+  };
+
+  const handleAuthorizeBrandAndRetry = async () => {
+    const target = notManagedTarget;
+    if (!target) return;
+    await handleAuthorizeBrandForChannel(target.channel, target.ownershipType);
+  };
+
+  const handleOpenPreview = async (ch: YouTubeSearchChannelResult) => {
+    setOpeningId(ch.youtubeChannelId);
+    setErrorMsg(null);
+    try {
+      const data = await safeFetchJson<{
+        channel: YouTubeChannel;
+        previewPosts?: VideoPost[];
+      }>('/api/youtube/preview-channel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ channel: ch }),
+      });
+      onChannelPreview(
+        data.channel,
+        Array.isArray(data.previewPosts) ? data.previewPosts : []
+      );
+      onClose();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Unable to open channel preview.'
+      );
     } finally {
       setOpeningId(null);
     }
@@ -165,7 +260,7 @@ export const ChannelSearchModal: React.FC<ChannelSearchModalProps> = ({
               Search YouTube Channels
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              Search any channel and click Open, Manage &amp; Post directly — no login required.
+              Connect channels you own or manage via Google OAuth, or open any channel in read-only preview mode.
             </p>
           </div>
           <button
@@ -207,9 +302,24 @@ export const ChannelSearchModal: React.FC<ChannelSearchModalProps> = ({
           </form>
 
           {errorMsg && (
-            <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
-              <span>{errorMsg}</span>
+            <div className="flex flex-col gap-2.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+                <span className="leading-relaxed">{errorMsg}</span>
+              </div>
+              {notManagedTarget && (
+                <button
+                  type="button"
+                  disabled={authorizingBrand}
+                  onClick={() => void handleAuthorizeBrandAndRetry()}
+                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md bg-indigo-700 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-indigo-800 disabled:opacity-50 whitespace-nowrap"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  <span>
+                    {authorizingBrand ? 'Opening Google...' : 'Select Brand Account'}
+                  </span>
+                </button>
+              )}
             </div>
           )}
 
@@ -288,12 +398,16 @@ export const ChannelSearchModal: React.FC<ChannelSearchModalProps> = ({
                                   {ch.videoCount} videos
                                 </span>
                                 <span aria-hidden="true">·</span>
-                                <span className="inline-flex items-center gap-1 font-medium text-emerald-700">
+                                <span
+                                  className={`inline-flex items-center gap-1 font-medium ${
+                                    isManagedByUser ? 'text-emerald-700' : 'text-amber-700'
+                                  }`}
+                                >
                                   <ShieldCheck className="h-3.5 w-3.5" />
                                   <span>
                                     {isManagedByUser
                                       ? 'Authorized on your account'
-                                      : 'Open & manage directly'}
+                                      : 'Requires Google / Brand Account sign-in'}
                                   </span>
                                 </span>
                               </div>
@@ -308,7 +422,16 @@ export const ChannelSearchModal: React.FC<ChannelSearchModalProps> = ({
                           <div className="flex flex-wrap items-center gap-2 shrink-0">
                             <button
                               type="button"
-                              disabled={isOpening}
+                              disabled={isOpening || authorizingBrand}
+                              onClick={() => void handleOpenPreview(ch)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 whitespace-nowrap"
+                            >
+                              <PlayCircle className="h-3.5 w-3.5" />
+                              <span>Preview</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isOpening || authorizingBrand}
                               onClick={() => void handleAddAsOwnership(ch, 'self')}
                               className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
                             >
@@ -316,12 +439,24 @@ export const ChannelSearchModal: React.FC<ChannelSearchModalProps> = ({
                             </button>
                             <button
                               type="button"
-                              disabled={isOpening}
-                              onClick={() => void handleAddAsOwnership(ch, 'managed')}
+                              disabled={isOpening || authorizingBrand}
+                              onClick={() => {
+                                if (!isManagedByUser) {
+                                  void handleAuthorizeBrandForChannel(ch, 'managed');
+                                } else {
+                                  void handleAddAsOwnership(ch, 'managed');
+                                }
+                              }}
                               className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 whitespace-nowrap"
                             >
                               <ShieldCheck className="h-3.5 w-3.5" />
-                              <span>{isOpening ? 'Adding...' : '+ Add as Brand / Managed'}</span>
+                              <span>
+                                {isOpening
+                                  ? 'Adding...'
+                                  : authorizingBrand && notManagedTarget?.channel.youtubeChannelId === ch.youtubeChannelId
+                                  ? 'Opening Google...'
+                                  : '+ Add as Brand / Managed'}
+                              </span>
                             </button>
                           </div>
                         </div>

@@ -1879,58 +1879,116 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
     }
     return [...seen];
   }
+  async function fetchYouTubeChannelPages(baseUrl, token, timeoutMs = 9e3, maxPages = 3) {
+    const items = [];
+    let pageToken = "";
+    for (let page = 0; page < maxPages; page++) {
+      const url = pageToken ? `${baseUrl}&pageToken=${encodeURIComponent(pageToken)}` : baseUrl;
+      let resp;
+      try {
+        resp = await fetch(url, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(timeoutMs)
+        });
+      } catch (err) {
+        if (items.length > 0) {
+          return { ok: true, status: 200, items };
+        }
+        return {
+          ok: false,
+          status: 504,
+          items: [],
+          errorMessage: err instanceof Error ? err.message : "Network error contacting YouTube API.",
+          isTimeoutOrNetwork: true
+        };
+      }
+      const parsed = await safeParseUpstreamJson(resp);
+      if (!parsed.ok || !parsed.data) {
+        if (items.length > 0) {
+          return { ok: true, status: 200, items };
+        }
+        return {
+          ok: false,
+          status: parsed.status,
+          items: [],
+          errorMessage: parsed.errorMessage || "Failed to load YouTube channels."
+        };
+      }
+      if (Array.isArray(parsed.data.items)) {
+        items.push(...parsed.data.items);
+      }
+      pageToken = typeof parsed.data.nextPageToken === "string" ? parsed.data.nextPageToken.trim() : "";
+      if (!pageToken) break;
+    }
+    return { ok: true, status: 200, items };
+  }
+  function isApiDisabled403(message) {
+    if (!message) return false;
+    return /accessNotConfigured|has not been used|SERVICE_DISABLED|disabled/i.test(
+      message
+    );
+  }
   async function fetchOwnedChannelIdsForTokens(tokens) {
     const ownedIds = /* @__PURE__ */ new Set();
     const tokenByChannelId = /* @__PURE__ */ new Map();
+    let sawSuccess = false;
+    let saw401 = false;
     let saw403 = false;
+    let sawTimeoutOrNetwork = false;
     let firstError;
     await Promise.all(
       tokens.map(async (tok) => {
-        const endpoints = [
-          "https://www.googleapis.com/youtube/v3/channels?part=id&mine=true&maxResults=50",
-          "https://www.googleapis.com/youtube/v3/channels?part=id&managedByMe=true&maxResults=50"
-        ];
-        const settled = await Promise.allSettled(
-          endpoints.map(
-            (url) => fetch(url, {
-              headers: { Authorization: `Bearer ${tok}` },
-              signal: AbortSignal.timeout(4500)
-            })
+        const [mineResult, managedResult] = await Promise.all([
+          fetchYouTubeChannelPages(
+            "https://www.googleapis.com/youtube/v3/channels?part=id&mine=true&maxResults=50",
+            tok,
+            9e3,
+            3
+          ),
+          fetchYouTubeChannelPages(
+            "https://www.googleapis.com/youtube/v3/channels?part=id&managedByMe=true&maxResults=50",
+            tok,
+            9e3,
+            3
           )
-        );
-        const mineResult = settled[0];
-        if (mineResult.status === "fulfilled") {
-          const parsed = await safeParseUpstreamJson(
-            mineResult.value
-          );
-          if (parsed.ok && parsed.data) {
-            for (const c of parsed.data.items || []) {
-              ownedIds.add(c.id);
-              if (!tokenByChannelId.has(c.id)) tokenByChannelId.set(c.id, tok);
-            }
-          } else {
-            if (parsed.status === 403) saw403 = true;
-            if (!firstError) {
-              firstError = {
-                status: parsed.status,
-                message: parsed.errorMessage || "Failed to load YouTube channels."
-              };
-            }
+        ]);
+        if (mineResult.ok) {
+          sawSuccess = true;
+          for (const c of mineResult.items) {
+            if (!c.id) continue;
+            ownedIds.add(c.id);
+            if (!tokenByChannelId.has(c.id)) tokenByChannelId.set(c.id, tok);
+          }
+        } else {
+          if (mineResult.status === 401) saw401 = true;
+          if (mineResult.status === 403) saw403 = true;
+          if (mineResult.isTimeoutOrNetwork) sawTimeoutOrNetwork = true;
+          if (!firstError) {
+            firstError = {
+              status: mineResult.status,
+              message: mineResult.errorMessage || "Failed to load YouTube channels."
+            };
           }
         }
-        const managedResult = settled[1];
-        if (managedResult.status === "fulfilled" && managedResult.value.ok) {
-          const parsed = await safeParseUpstreamJson(
-            managedResult.value
-          );
-          for (const c of parsed.data?.items || []) {
+        if (managedResult.ok) {
+          sawSuccess = true;
+          for (const c of managedResult.items) {
+            if (!c.id) continue;
             ownedIds.add(c.id);
             if (!tokenByChannelId.has(c.id)) tokenByChannelId.set(c.id, tok);
           }
         }
       })
     );
-    return { ownedIds, tokenByChannelId, saw403, firstError };
+    return {
+      ownedIds,
+      tokenByChannelId,
+      sawSuccess,
+      saw401,
+      saw403,
+      sawTimeoutOrNetwork,
+      firstError
+    };
   }
   function formatSubscribers(raw) {
     if (!raw) return "Hidden";
@@ -2111,77 +2169,39 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
       };
       await Promise.all(
         tokens.map(async (tok, tokenIdx) => {
-          const [mineRes, managedRes] = await Promise.allSettled([
-            fetch(
+          const [mineRes, managedRes] = await Promise.all([
+            fetchYouTubeChannelPages(
               "https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics,brandingSettings&mine=true&maxResults=50",
-              {
-                headers: { Authorization: `Bearer ${tok}` },
-                signal: AbortSignal.timeout(6e3)
-              }
+              tok,
+              9e3,
+              3
             ),
-            fetch(
+            fetchYouTubeChannelPages(
               "https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics,brandingSettings&managedByMe=true&maxResults=50",
-              {
-                headers: { Authorization: `Bearer ${tok}` },
-                signal: AbortSignal.timeout(6e3)
-              }
+              tok,
+              9e3,
+              3
             )
           ]);
-          if (mineRes.status === "fulfilled") {
-            const parsed = await safeParseUpstreamJson(
-              mineRes.value
-            );
-            if (parsed.ok && parsed.data && Array.isArray(parsed.data.items)) {
-              sawSuccess = true;
-              parsed.data.items.forEach((item) => {
-                if (!item.id || channelMap.has(item.id)) return;
-                const isSelf = tokenIdx === 0;
-                channelMap.set(item.id, {
-                  youtubeChannelId: item.id,
-                  name: item.snippet?.title || "Unnamed Channel",
-                  handle: item.snippet?.customUrl || `@${item.id.slice(0, 8)}`,
-                  description: item.snippet?.description || "",
-                  avatarUrl: item.snippet?.thumbnails?.high?.url || item.snippet?.thumbnails?.default?.url || "/src/assets/images/channel_avatar_tech_1795938058741.jpg",
-                  subscriberCount: formatSubscribers(item.statistics?.subscriberCount),
-                  videoCount: item.statistics?.videoCount || "0",
-                  isOwnedByUser: true,
-                  ownershipType: isSelf ? "self" : "managed"
-                });
-              });
-            } else {
-              if (parsed.status === 403) saw403 = true;
-              upstreamErrors.push({
-                status: parsed.status,
-                message: parsed.errorMessage || "Failed to load your YouTube channels."
-              });
-            }
+          if (mineRes.ok) {
+            sawSuccess = true;
+            addChannelItems(mineRes.items, tokenIdx === 0 ? "self" : "managed");
+          } else {
+            if (mineRes.status === 403) saw403 = true;
+            upstreamErrors.push({
+              status: mineRes.status,
+              message: mineRes.errorMessage || "Failed to load your YouTube channels."
+            });
           }
-          if (managedRes.status === "fulfilled" && managedRes.value.ok) {
-            const parsed = await safeParseUpstreamJson(
-              managedRes.value
-            );
-            if (parsed.ok && parsed.data && Array.isArray(parsed.data.items)) {
-              sawSuccess = true;
-              for (const item of parsed.data.items) {
-                if (!item.id || channelMap.has(item.id)) continue;
-                channelMap.set(item.id, {
-                  youtubeChannelId: item.id,
-                  name: item.snippet?.title || "Unnamed Channel",
-                  handle: item.snippet?.customUrl || `@${item.id.slice(0, 8)}`,
-                  description: item.snippet?.description || "",
-                  avatarUrl: item.snippet?.thumbnails?.high?.url || item.snippet?.thumbnails?.default?.url || "/src/assets/images/channel_avatar_tech_1795938058741.jpg",
-                  subscriberCount: formatSubscribers(item.statistics?.subscriberCount),
-                  videoCount: item.statistics?.videoCount || "0",
-                  isOwnedByUser: true,
-                  ownershipType: "managed"
-                });
-              }
-            }
+          if (managedRes.ok) {
+            sawSuccess = true;
+            addChannelItems(managedRes.items, "managed");
           }
         })
       );
       if (!sawSuccess) {
-        if (saw403) {
+        const firstErr = upstreamErrors[0];
+        if (saw403 && isApiDisabled403(firstErr?.message)) {
           res.json({
             channels: [],
             apiNotice: "YouTube Data API v3 is not enabled yet on Google Cloud project 959233333082, so private account channel listing is blocked. Temporary channel search still works above, or enable YouTube Data API v3 in Google Cloud Console for owned channel sync.",
@@ -2189,7 +2209,6 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
           });
           return;
         }
-        const firstErr = upstreamErrors[0];
         res.status(firstErr?.status || 500).json({
           error: firstErr?.message || "Failed to load your YouTube channels."
         });
@@ -2372,18 +2391,53 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
     }
     let token = tokens[0];
     let isManagedOrHeld = false;
+    let ownership;
     try {
-      const ownership = await fetchOwnedChannelIdsForTokens(tokens);
+      ownership = await fetchOwnedChannelIdsForTokens(tokens);
       if (ownership.ownedIds.has(incoming.youtubeChannelId)) {
         isManagedOrHeld = true;
         token = ownership.tokenByChannelId.get(incoming.youtubeChannelId) || tokens[0];
       }
-    } catch {
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? `Could not verify channel ownership with YouTube: ${err.message}` : "Could not verify channel ownership with YouTube. Please try again.",
+        retryable: true
+      });
+      return;
     }
     if (!isManagedOrHeld) {
+      if (!ownership.sawSuccess) {
+        if (ownership.saw401) {
+          res.status(401).json({
+            error: "Your Google YouTube session expired. Please re-authorize the account or Brand Account channel and try again.",
+            authExpired: true
+          });
+          return;
+        }
+        if (ownership.saw403) {
+          res.status(403).json({
+            error: isApiDisabled403(ownership.firstError?.message) ? "YouTube Data API v3 is not enabled yet on this Google Cloud project, so channel ownership cannot be verified right now." : ownership.firstError?.message || "YouTube denied access to verify your channels. Please approve YouTube permissions when signing in.",
+            apiError: true
+          });
+          return;
+        }
+        if (ownership.sawTimeoutOrNetwork) {
+          res.status(504).json({
+            error: "Timed out while verifying channel ownership with YouTube. Please try again in a moment.",
+            retryable: true
+          });
+          return;
+        }
+        res.status(ownership.firstError?.status || 502).json({
+          error: ownership.firstError?.message || "Could not verify channel ownership with YouTube. Please try again.",
+          retryable: true
+        });
+        return;
+      }
       res.status(422).json({
-        error: "We do not found you managed or hold the channels , Try Tube wave later",
-        notManaged: true
+        error: `This channel was not found on the Google profile you selected. If it is a Brand Account channel, click "Select Brand Account" and choose the Brand Account name in Google's popup. Channels shared only via YouTube Studio \u2192 Settings \u2192 Permissions (without Brand Account ownership) are blocked by YouTube's API.`,
+        notManaged: true,
+        ownedChannelCount: ownership.ownedIds.size
       });
       return;
     }
@@ -3175,6 +3229,158 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
       }
     }
   );
+  app2.post(
+    "/api/youtube/channels/:youtubeChannelId/banner",
+    async (req, res) => {
+      const token = getYouTubeToken(req);
+      if (!token) {
+        res.status(401).json({ error: "Authorization Bearer token required." });
+        return;
+      }
+      const youtubeChannelId = String(req.params.youtubeChannelId || "").trim();
+      if (!youtubeChannelId || !/^UC[a-zA-Z0-9_-]{20,}$/.test(youtubeChannelId)) {
+        res.status(400).json({ error: "Valid YouTube Channel ID (UC...) is required." });
+        return;
+      }
+      const body = req.body;
+      const rawDataUrl = typeof body.imageDataUrl === "string" ? body.imageDataUrl.trim() : "";
+      const match = rawDataUrl.match(/^data:(image\/(?:jpeg|png));base64,([A-Za-z0-9+/=]+)$/);
+      if (!match) {
+        res.status(400).json({
+          error: "A valid base64 JPEG or PNG image data URL is required."
+        });
+        return;
+      }
+      const mimeType = match[1];
+      const imageBuffer = Buffer.from(match[2], "base64");
+      if (imageBuffer.length === 0 || imageBuffer.length > 6 * 1024 * 1024) {
+        res.status(400).json({
+          error: "Banner image must be non-empty and under YouTube\u2019s 6 MB limit."
+        });
+        return;
+      }
+      try {
+        const uploadRes = await fetch(
+          "https://www.googleapis.com/upload/youtube/v3/channelBanners/insert?uploadType=media",
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": mimeType
+            },
+            body: imageBuffer
+          }
+        );
+        const uploadParsed = await safeParseUpstreamJson(uploadRes);
+        const bannerUrl = uploadParsed.data?.url?.trim() || "";
+        if (!uploadParsed.ok || !bannerUrl) {
+          res.status(uploadParsed.status === 200 ? 502 : uploadParsed.status).json({
+            error: uploadParsed.errorMessage || "YouTube rejected the channel banner upload. You can download the 2560\xD71440 JPEG and upload it manually in YouTube Studio."
+          });
+          return;
+        }
+        const getRes = await fetch(
+          `https://www.googleapis.com/youtube/v3/channels?part=brandingSettings&id=${encodeURIComponent(
+            youtubeChannelId
+          )}`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        const getParsed = await safeParseUpstreamJson(getRes);
+        const existingChannelBranding = getParsed.data?.items?.[0]?.brandingSettings?.channel || {};
+        const preservedChannel = {};
+        for (const key of [
+          "description",
+          "keywords",
+          "defaultLanguage",
+          "country",
+          "unsubscribedTrailer",
+          "trackingAnalyticsAccountId"
+        ]) {
+          const val = existingChannelBranding[key];
+          if (typeof val === "string" && val.trim()) {
+            preservedChannel[key] = val.trim();
+          }
+        }
+        const putRes = await fetch(
+          "https://www.googleapis.com/youtube/v3/channels?part=brandingSettings",
+          {
+            method: "PUT",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              id: youtubeChannelId,
+              brandingSettings: {
+                ...Object.keys(preservedChannel).length > 0 ? { channel: preservedChannel } : {},
+                image: {
+                  bannerExternalUrl: bannerUrl
+                }
+              }
+            })
+          }
+        );
+        const putParsed = await safeParseUpstreamJson(putRes);
+        if (!putParsed.ok) {
+          res.status(putParsed.status).json({
+            error: putParsed.errorMessage || "YouTube uploaded the image but rejected applying it to this channel. Download the JPEG and set it in YouTube Studio Customization."
+          });
+          return;
+        }
+        res.json({
+          ok: true,
+          bannerImageUrl: putParsed.data?.brandingSettings?.image?.bannerExternalUrl || bannerUrl
+        });
+      } catch (err) {
+        res.status(500).json({
+          error: err instanceof Error ? err.message : "Failed to upload YouTube channel banner."
+        });
+      }
+    }
+  );
+  app2.post("/api/youtube/check-channels", async (req, res) => {
+    const token = getYouTubeToken(req);
+    if (!token) {
+      res.status(401).json({ error: "Authorization Bearer token required." });
+      return;
+    }
+    const body = req.body;
+    const rawIds = Array.isArray(body.channelIds) ? body.channelIds : [];
+    const uniqueIds = Array.from(
+      new Set(
+        rawIds.map((id) => String(id || "").trim()).filter((id) => /^UC[a-zA-Z0-9_-]{20,}$/.test(id))
+      )
+    ).slice(0, 50);
+    if (uniqueIds.length === 0) {
+      res.json({ ok: true, existingIds: [], missingIds: [] });
+      return;
+    }
+    try {
+      const checkRes = await fetch(
+        `https://www.googleapis.com/youtube/v3/channels?part=id&maxResults=50&id=${encodeURIComponent(
+          uniqueIds.join(",")
+        )}`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      const parsed = await safeParseUpstreamJson(checkRes);
+      if (!parsed.ok) {
+        res.status(parsed.status).json({
+          error: parsed.errorMessage || "Unable to verify saved YouTube channels right now."
+        });
+        return;
+      }
+      const existingSet = new Set(
+        (parsed.data?.items || []).map((item) => typeof item.id === "string" ? item.id.trim() : "").filter(Boolean)
+      );
+      const existingIds = uniqueIds.filter((id) => existingSet.has(id));
+      const missingIds = uniqueIds.filter((id) => !existingSet.has(id));
+      res.json({ ok: true, existingIds, missingIds });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Failed to check YouTube channel status."
+      });
+    }
+  });
   app2.post("/api/ai/audit-channel", async (req, res) => {
     try {
       const {

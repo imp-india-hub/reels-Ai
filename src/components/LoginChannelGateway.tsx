@@ -139,7 +139,7 @@ export const LoginChannelGateway: React.FC<LoginChannelGatewayProps> = ({
       setLocalError(
         err instanceof Error
           ? err.message
-          : 'We do not found you managed or hold the channels , Try Tube wave later'
+          : 'Unable to authorize your selected channel. If it is a Brand Account, try signing in and picking the Brand Account name inside Studio.'
       );
     }
   };
@@ -520,7 +520,9 @@ export const LoginChannelGateway: React.FC<LoginChannelGatewayProps> = ({
                 </p>
                 <p className="text-xs text-slate-600 sm:text-[11px]">
                   {selectedChannels.length > 0
-                    ? 'All selected channels will be added to your workspace immediately.'
+                    ? selectedChannels.some((s) => s.ownershipType === 'managed')
+                      ? 'Brand channels may need a second one-click Brand Account selection right after Google sign-in.'
+                      : 'All selected channels will be added to your workspace immediately.'
                     : 'We will automatically load the channels linked to your Google account.'}
                 </p>
               </div>

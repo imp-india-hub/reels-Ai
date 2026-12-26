@@ -49,14 +49,16 @@ declare global {
   }
 }
 
-function createGoogleProvider(forceConsent = true): GoogleAuthProvider {
+function createGoogleProvider(
+  promptMode?: 'select_account' | 'consent select_account'
+): GoogleAuthProvider {
   const provider = new GoogleAuthProvider();
   for (const scope of SCOPES) {
     provider.addScope(scope);
   }
-  if (forceConsent) {
+  if (promptMode) {
     provider.setCustomParameters({
-      prompt: 'consent select_account',
+      prompt: promptMode,
     });
   }
   return provider;
@@ -165,7 +167,9 @@ export const googleSignIn = async (): Promise<{
 }> => {
   try {
     isSigningIn = true;
-    const provider = createGoogleProvider(true);
+    // Do not force prompt='consent' on every login — reusing the browser's
+    // already-approved Google session prevents repeated consent screens and OTP prompts.
+    const provider = createGoogleProvider();
     const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
@@ -219,21 +223,28 @@ function loadGoogleIdentityServices(): Promise<void> {
   return gisLoadPromise;
 }
 
-async function requestGisYouTubeToken(options?: {
-  loginHint?: string;
-  prompt?: string;
-}): Promise<string> {
-  const clientId = (firebaseConfig as { oAuthClientId?: string }).oAuthClientId;
-  if (!clientId) {
-    throw new Error('OAuth Client ID is missing in Firebase configuration.');
+export function preloadGoogleIdentityServices(): void {
+  if (typeof window === 'undefined') return;
+  void loadGoogleIdentityServices().catch(() => {});
+}
+
+if (typeof window !== 'undefined') {
+  preloadGoogleIdentityServices();
+}
+
+function openGisTokenPopup(
+  clientId: string,
+  options?: {
+    loginHint?: string;
+    prompt?: string;
   }
-  await loadGoogleIdentityServices();
+): Promise<string> {
   const oauth2 = window.google?.accounts?.oauth2;
   if (!oauth2?.initTokenClient) {
-    throw new Error('Google OAuth token client unavailable.');
+    return Promise.reject(new Error('Google OAuth token client unavailable.'));
   }
 
-  const promptMode = options?.prompt || 'consent';
+  const promptMode = options?.prompt || 'select_account';
   const hintEmail = options?.loginHint?.trim() || undefined;
 
   return new Promise<string>((resolve, reject) => {
@@ -278,13 +289,36 @@ async function requestGisYouTubeToken(options?: {
   });
 }
 
+function requestGisYouTubeToken(options?: {
+  loginHint?: string;
+  prompt?: string;
+}): Promise<string> {
+  const clientId = (firebaseConfig as { oAuthClientId?: string }).oAuthClientId;
+  if (!clientId) {
+    return Promise.reject(
+      new Error('OAuth Client ID is missing in Firebase configuration.')
+    );
+  }
+  // Launch synchronously inside the user's click event whenever GIS is already loaded
+  // so browsers do not block Google's Brand Account selector popup.
+  if (window.google?.accounts?.oauth2?.initTokenClient) {
+    return openGisTokenPopup(clientId, options);
+  }
+  return loadGoogleIdentityServices().then(() =>
+    openGisTokenPopup(clientId, options)
+  );
+}
+
 async function requestSecondaryFirebaseYouTubeToken(): Promise<string> {
   const connectorName = 'yt-channel-oauth-connector';
   const existing = getApps().find((a) => a.name === connectorName);
   const secondaryApp = existing || initializeApp(firebaseApp.options, connectorName);
   const secondaryAuth = getAuth(secondaryApp);
   await setPersistence(secondaryAuth, inMemoryPersistence);
-  const result = await signInWithPopup(secondaryAuth, createGoogleProvider(true));
+  const result = await signInWithPopup(
+    secondaryAuth,
+    createGoogleProvider('select_account')
+  );
   const credential = GoogleAuthProvider.credentialFromResult(result);
   await secondaryAuth.signOut().catch(() => {});
   if (!credential?.accessToken) {
@@ -300,13 +334,20 @@ async function requestSecondaryFirebaseYouTubeToken(): Promise<string> {
  * via Google Identity Services (pure YouTube scopes, NO openid) so Google does
  * not ask to re-login via Firebase and can present Brand Account selection.
  */
-export const connectManagedYouTubeChannel = async (): Promise<{
+export const connectManagedYouTubeChannel = async (options?: {
+  loginHint?: string | null;
+}): Promise<{
   accessToken: string;
   method: 'gis';
 }> => {
   try {
+    // GIS defaults to account selection and requires prompt='consent' to force
+    // Google's secondary Brand Account / channel picker when scopes were already approved.
     const token = await requestGisYouTubeToken({
-      prompt: 'select_account consent',
+      prompt: 'consent',
+      ...(options?.loginHint?.trim()
+        ? { loginHint: options.loginHint.trim() }
+        : {}),
     });
     registerToken(token);
     if (!cachedAccessToken) cachedAccessToken = token;
@@ -358,7 +399,7 @@ export const connectDifferentGoogleAccount = async (): Promise<{
   accessToken: string;
 }> => {
   try {
-    const token = await requestGisYouTubeToken({ prompt: 'select_account consent' });
+    const token = await requestGisYouTubeToken({ prompt: 'select_account' });
     registerToken(token);
     if (!cachedAccessToken) cachedAccessToken = token;
     return { accessToken: token };
