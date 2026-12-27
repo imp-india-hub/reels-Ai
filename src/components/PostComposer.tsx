@@ -32,6 +32,7 @@ import type {
 } from '../types';
 import {
   YOUTUBE_DESCRIPTION_FOLD_CHARS,
+  YOUTUBE_HASHTAG_MAX,
   YOUTUBE_SHORT_FOLD_CHARS,
   YOUTUBE_SHORT_TITLE_OPTIMAL_MAX,
   YOUTUBE_TAG_CHAR_LIMIT,
@@ -111,6 +112,14 @@ export const PostComposer: React.FC<PostComposerProps> = ({
   const [optimizing, setOptimizing] = useState(false);
   const [optimizedDone, setOptimizedDone] = useState(false);
   const [researchingTags, setResearchingTags] = useState(false);
+  const [researchingHashtags, setResearchingHashtags] = useState(false);
+  const [hashtagStrategySummary, setHashtagStrategySummary] = useState('');
+  const [hashtagGroups, setHashtagGroups] = useState<{
+    required: Array<{ tag: string; reason: string }>;
+    reach: Array<{ tag: string; reason: string }>;
+    hooks: Array<{ tag: string; reason: string }>;
+    niches: Array<{ tag: string; reason: string }>;
+  } | null>(null);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -118,6 +127,8 @@ export const PostComposer: React.FC<PostComposerProps> = ({
 
   useEffect(() => {
     setOptimizedDone(false);
+    setHashtagGroups(null);
+    setHashtagStrategySummary('');
   }, [selectedPost?.id]);
 
   // Live YouTube Publishing Controls
@@ -269,7 +280,9 @@ export const PostComposer: React.FC<PostComposerProps> = ({
       baseHashtags.unshift('#Shorts');
     }
     const hashtagsBlock =
-      baseHashtags.length > 0 ? `\n\n${baseHashtags.slice(0, 5).join(' ')}` : '';
+      baseHashtags.length > 0
+        ? `\n\n${baseHashtags.slice(0, YOUTUBE_HASHTAG_MAX).join(' ')}`
+        : '';
     return `${selectedPost.description.trim()}${chaptersBlock}${linksBlock}${hashtagsBlock}`.trim();
   }, [selectedPost, channel.defaultLinks]);
 
@@ -319,13 +332,14 @@ export const PostComposer: React.FC<PostComposerProps> = ({
               detail: hasShortsTag ? '#Shorts active' : 'Auto-added on export/publish',
             },
           ]
-        : [
-            {
-              label: 'Hashtags configured (2–3 searchable hashtags)',
-              passed: selectedPost.hashtags.length >= 2,
-              detail: `${selectedPost.hashtags.length} hashtags`,
-            },
-          ]),
+        : []),
+      {
+        label: `Max # Hashtags (Required, Reach, Hooks, Niches: 8–${YOUTUBE_HASHTAG_MAX})`,
+        passed:
+          selectedPost.hashtags.length >= 8 &&
+          selectedPost.hashtags.length <= YOUTUBE_HASHTAG_MAX,
+        detail: `${selectedPost.hashtags.length} / ${YOUTUBE_HASHTAG_MAX} # tags`,
+      },
       {
         label: shortMode
           ? 'Pacing beats mapped (3+ Hook/Payoff/Loop beats)'
@@ -895,7 +909,9 @@ export const PostComposer: React.FC<PostComposerProps> = ({
         description: data.seoDescription || selectedPost.description,
         chapters: Array.isArray(data.chapters) ? data.chapters : selectedPost.chapters,
         tags: Array.isArray(data.tags) ? data.tags : selectedPost.tags,
-        hashtags: Array.isArray(data.hashtags) ? data.hashtags : selectedPost.hashtags,
+        hashtags: Array.isArray(data.hashtags)
+          ? data.hashtags.slice(0, YOUTUBE_HASHTAG_MAX)
+          : selectedPost.hashtags,
         pinnedComment: data.pinnedComment || selectedPost.pinnedComment,
         seoNotes: Array.isArray(data.seoNotes) ? data.seoNotes : selectedPost.seoNotes,
         thumbnail: {
@@ -909,7 +925,9 @@ export const PostComposer: React.FC<PostComposerProps> = ({
       };
       await onSavePost(nextPost);
       setOptimizedDone(true);
-      setSuccessMsg('Post is optimised! SEO title, description, tags, and thumbnail copy updated.');
+      setSuccessMsg(
+        `Post is optimised! Updated SEO title, description, tags, and ${nextPost.hashtags.length} # hashtags.`
+      );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to run SEO optimization.');
     } finally {
@@ -996,14 +1014,85 @@ export const PostComposer: React.FC<PostComposerProps> = ({
     );
   };
 
-  const handleAddHashtag = () => {
-    const clean = newHashtagInput.trim().replace(/\s+/g, '');
-    if (!clean) return;
-    const formatted = clean.startsWith('#') ? clean : `#${clean}`;
-    if (!selectedPost.hashtags.includes(formatted)) {
-      updateField('hashtags', [...selectedPost.hashtags, formatted].slice(0, 5));
+  const mergeHashtags = (incoming: string[], base: string[] = selectedPost.hashtags) => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    if (selectedPost.format === 'short') {
+      seen.add('#shorts');
+      out.push('#Shorts');
     }
+    for (const raw of [...base, ...incoming]) {
+      const cleaned = raw
+        .trim()
+        .replace(/^#+/, '')
+        .replace(/[^\p{L}\p{N}_]/gu, '');
+      if (!cleaned) continue;
+      const formatted = `#${cleaned}`;
+      const key = formatted.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(formatted);
+      if (out.length >= YOUTUBE_HASHTAG_MAX) break;
+    }
+    return out;
+  };
+
+  const handleAddHashtag = () => {
+    const tokens = newHashtagInput
+      .split(/[\s,]+/)
+      .map((t) => t.trim())
+      .filter(Boolean);
+    if (tokens.length === 0) return;
+    const merged = mergeHashtags(tokens);
+    updateField('hashtags', merged);
     setNewHashtagInput('');
+  };
+
+  const handleResearchMaxHashtags = async () => {
+    setResearchingHashtags(true);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      const data = await safeFetchJson<{
+        strategySummary?: string;
+        groups?: {
+          required: Array<{ tag: string; reason: string }>;
+          reach: Array<{ tag: string; reason: string }>;
+          hooks: Array<{ tag: string; reason: string }>;
+          niches: Array<{ tag: string; reason: string }>;
+        };
+        hashtags?: string[];
+      }>('/api/ai/research-hashtags', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          channel,
+          topicBrief: selectedPost.topicBrief || selectedPost.title,
+          title: selectedPost.title,
+          description: selectedPost.description,
+          format: selectedPost.format,
+          targetKeywords,
+        }),
+      });
+      if (data.groups) {
+        setHashtagGroups(data.groups);
+      }
+      setHashtagStrategySummary(data.strategySummary || '');
+      const aiList = Array.isArray(data.hashtags) ? data.hashtags : [];
+      if (aiList.length > 0) {
+        const merged = mergeHashtags(aiList);
+        updateField('hashtags', merged);
+        setSuccessMsg(
+          `Found & applied ${merged.length} max # hashtags across Required, Reach, Hooks & Niches.`
+        );
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Unable to find max hashtags right now.'
+      );
+    } finally {
+      setResearchingHashtags(false);
+    }
   };
 
   const handleUploadThumbnailLogo = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1689,9 +1778,58 @@ export const PostComposer: React.FC<PostComposerProps> = ({
             {/* Hashtags & Pinned Comment */}
             <div className="grid grid-cols-1 gap-4 border-t border-slate-100 pt-4 sm:grid-cols-2">
               <div>
-                <label className="block text-xs font-semibold text-slate-700">
-                  Above-Title Hashtags (up to 3 shown)
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Max # Hashtags (Required · Reach · Hooks · Niches)
+                    </label>
+                    <p className="text-[11px] text-slate-500">
+                      Top 3 show above title; up to {YOUTUBE_HASHTAG_MAX} indexed in description.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={`font-mono text-xs font-semibold tabular-nums ${
+                        selectedPost.hashtags.length > YOUTUBE_HASHTAG_MAX
+                          ? 'text-red-600'
+                          : selectedPost.hashtags.length >= 10
+                            ? 'text-emerald-700'
+                            : 'text-amber-600'
+                      }`}
+                    >
+                      {selectedPost.hashtags.length}/{YOUTUBE_HASHTAG_MAX}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        copyText('all-hashtags', selectedPost.hashtags.join(' '))
+                      }
+                      disabled={selectedPost.hashtags.length === 0}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                    >
+                      {copiedId === 'all-hashtags' ? (
+                        <Check className="h-3 w-3 text-emerald-600" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
+                      <span>{copiedId === 'all-hashtags' ? 'Copied' : 'Copy #'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleResearchMaxHashtags}
+                      disabled={researchingHashtags}
+                      className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+                    >
+                      <Wand2 className="h-3 w-3" />
+                      <span>
+                        {researchingHashtags
+                          ? 'Finding Max #...'
+                          : `Find Max # Tags (${YOUTUBE_HASHTAG_MAX})`}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {selectedPost.hashtags.map((ht) => (
                     <span
@@ -1720,7 +1858,11 @@ export const PostComposer: React.FC<PostComposerProps> = ({
                     value={newHashtagInput}
                     onChange={(e) => setNewHashtagInput(e.target.value)}
                     onKeyDown={(e) => e.key === 'Enter' && handleAddHashtag()}
-                    placeholder={isShort ? '#Shorts or #TopicTag' : '#TopicTag'}
+                    placeholder={
+                      isShort
+                        ? '#Shorts, #HookTag, #NicheTag (space or comma)'
+                        : '#ReachTag, #HookTag, #NicheTag (space or comma)'
+                    }
                     className="flex-1 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs focus:border-slate-400 focus:bg-white focus:outline-none"
                   />
                   {isShort &&
@@ -1730,7 +1872,10 @@ export const PostComposer: React.FC<PostComposerProps> = ({
                         onClick={() =>
                           updateField(
                             'hashtags',
-                            ['#Shorts', ...selectedPost.hashtags].slice(0, 5)
+                            ['#Shorts', ...selectedPost.hashtags].slice(
+                              0,
+                              YOUTUBE_HASHTAG_MAX
+                            )
                           )
                         }
                         className="rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100 whitespace-nowrap"
@@ -1746,6 +1891,108 @@ export const PostComposer: React.FC<PostComposerProps> = ({
                     Add
                   </button>
                 </div>
+
+                {hashtagGroups && (
+                  <div className="mt-3 space-y-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-slate-800">
+                        Max # Breakdown (Click to toggle)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const all = [
+                            ...hashtagGroups.required,
+                            ...hashtagGroups.hooks,
+                            ...hashtagGroups.niches,
+                            ...hashtagGroups.reach,
+                          ].map((x) => x.tag);
+                          updateField('hashtags', mergeHashtags(all));
+                        }}
+                        className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-800"
+                      >
+                        Fill All Max ({YOUTUBE_HASHTAG_MAX})
+                      </button>
+                    </div>
+                    {hashtagStrategySummary && (
+                      <p className="text-[11px] leading-relaxed text-slate-600">
+                        {hashtagStrategySummary}
+                      </p>
+                    )}
+                    {(
+                      [
+                        {
+                          key: 'required',
+                          label: 'Required',
+                          cls: 'border-red-200 bg-red-50 text-red-800',
+                        },
+                        {
+                          key: 'hooks',
+                          label: 'Hooks',
+                          cls: 'border-amber-200 bg-amber-50 text-amber-800',
+                        },
+                        {
+                          key: 'niches',
+                          label: 'Niches',
+                          cls: 'border-blue-200 bg-blue-50 text-blue-800',
+                        },
+                        {
+                          key: 'reach',
+                          label: 'Reach',
+                          cls: 'border-emerald-200 bg-emerald-50 text-emerald-800',
+                        },
+                      ] as const
+                    ).map((cat) => {
+                      const items = hashtagGroups[cat.key] || [];
+                      if (items.length === 0) return null;
+                      return (
+                        <div key={cat.key} className="space-y-1">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                            {cat.label}
+                          </span>
+                          <div className="flex flex-wrap gap-1">
+                            {items.map((item) => {
+                              const active = selectedPost.hashtags.some(
+                                (h) => h.toLowerCase() === item.tag.toLowerCase()
+                              );
+                              return (
+                                <button
+                                  key={item.tag}
+                                  type="button"
+                                  title={item.reason}
+                                  onClick={() => {
+                                    if (active) {
+                                      updateField(
+                                        'hashtags',
+                                        selectedPost.hashtags.filter(
+                                          (h) =>
+                                            h.toLowerCase() !== item.tag.toLowerCase()
+                                        )
+                                      );
+                                    } else {
+                                      updateField(
+                                        'hashtags',
+                                        mergeHashtags([item.tag])
+                                      );
+                                    }
+                                  }}
+                                  className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                                    active
+                                      ? cat.cls
+                                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  {active ? '✓ ' : '+ '}
+                                  {item.tag}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               <div>
@@ -2073,7 +2320,10 @@ export const PostComposer: React.FC<PostComposerProps> = ({
                                 (t) => t.toLowerCase() === '#shorts'
                               )
                                 ? selectedPost.hashtags
-                                : ['#Shorts', ...selectedPost.hashtags].slice(0, 5);
+                                : ['#Shorts', ...selectedPost.hashtags].slice(
+                                    0,
+                                    YOUTUBE_HASHTAG_MAX
+                                  );
                               void onSavePost({
                                 ...selectedPost,
                                 format: 'short',
