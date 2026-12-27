@@ -44,7 +44,11 @@ import {
   ThumbnailPreview,
 } from './ThumbnailPreview';
 import { ConfirmActionModal } from './ConfirmActionModal';
-import { safeFetchJson, uploadThumbnailWithFormatFallback } from '../lib/api';
+import {
+  safeFetchJson,
+  uploadThumbnailWithFormatFallback,
+  waitForYouTubeVideoProcessing,
+} from '../lib/api';
 import {
   buildPresetDateTime,
   formatInTimeZone,
@@ -113,11 +117,17 @@ export const PostComposer: React.FC<PostComposerProps> = ({
 
   // Live YouTube Publishing Controls
   const [videoFile, setVideoFile] = useState<File | null>(null);
+  const [detectedVideoDims, setDetectedVideoDims] = useState<{
+    width: number;
+    height: number;
+    duration: number;
+  } | null>(null);
   const [privacyStatus, setPrivacyStatus] = useState<YouTubePrivacyStatus>('private');
   const [alsoUploadThumbnail, setAlsoUploadThumbnail] = useState(true);
   const [pendingAction, setPendingAction] = useState<PendingLiveAction>(null);
   const [liveBusy, setLiveBusy] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [uploadStageText, setUploadStageText] = useState<string>('');
 
   // Playlists & Pinned Comment Automation
   const [playlists, setPlaylists] = useState<YouTubePlaylistOption[]>([]);
@@ -558,7 +568,15 @@ export const PostComposer: React.FC<PostComposerProps> = ({
           );
         }
 
+        const isVerticalFile = Boolean(
+          detectedVideoDims && detectedVideoDims.height > detectedVideoDims.width
+        );
+        const effectiveFormat: VideoFormat = isVerticalFile
+          ? 'short'
+          : selectedPost.format;
+
         setUploadProgress(0);
+        setUploadStageText('Initializing upload with YouTube...');
         const { uploadUrl } = await safeFetchJson<{ uploadUrl: string }>(
           '/api/youtube/videos/init-upload',
           {
@@ -573,7 +591,7 @@ export const PostComposer: React.FC<PostComposerProps> = ({
               tags: selectedPost.tags,
               privacyStatus,
               publishAt: publishAtIso,
-              format: selectedPost.format,
+              format: effectiveFormat,
               contentType: videoFile.type || 'video/mp4',
               contentLength: videoFile.size,
             }),
@@ -582,6 +600,7 @@ export const PostComposer: React.FC<PostComposerProps> = ({
 
         const CHUNK_SIZE = 4 * 1024 * 1024; // 4 MB (multiple of 256 KB, safely under Cloud Run 32 MB cap)
         let newVideoId = '';
+        setUploadStageText('Uploading video chunks to YouTube...');
         for (let start = 0; start < videoFile.size; start += CHUNK_SIZE) {
           const end = Math.min(start + CHUNK_SIZE, videoFile.size);
           const chunkBlob = videoFile.slice(start, end);
@@ -617,11 +636,28 @@ export const PostComposer: React.FC<PostComposerProps> = ({
         let syncedThumbUrl: string | undefined;
         if (alsoUploadThumbnail) {
           try {
+            setUploadStageText(
+              effectiveFormat === 'short'
+                ? 'Processing 9:16 Short on YouTube so thumbnail locks in...'
+                : 'Processing video on YouTube before locking thumbnail...'
+            );
+            await waitForYouTubeVideoProcessing(accessToken, newVideoId, (procStatus) => {
+              setUploadStageText(
+                effectiveFormat === 'short'
+                  ? `Processing 9:16 Short on YouTube (${procStatus}) before setting thumbnail...`
+                  : `Processing video on YouTube (${procStatus}) before setting thumbnail...`
+              );
+            });
+            setUploadStageText(
+              effectiveFormat === 'short'
+                ? 'Uploading 9:16 Short thumbnail to YouTube...'
+                : 'Uploading 1280×720 thumbnail to YouTube...'
+            );
             const { ratio: uploadedRatio, thumbnailUrl } =
               await uploadThumbnailWithFormatFallback(
                 accessToken,
                 newVideoId,
-                selectedPost.format,
+                effectiveFormat,
                 (fmt) => renderThumbnailToJpegBlob(selectedPost.thumbnail, fmt)
               );
             syncedThumbUrl = thumbnailUrl;
@@ -703,6 +739,7 @@ export const PostComposer: React.FC<PostComposerProps> = ({
 
         await onSavePost({
           ...selectedPost,
+          format: effectiveFormat,
           youtubeVideoId: newVideoId,
           privacyStatus,
           postedCommentId,
@@ -719,6 +756,7 @@ export const PostComposer: React.FC<PostComposerProps> = ({
                 : 'draft',
         });
         setVideoFile(null);
+        setDetectedVideoDims(null);
         const extraSummary = extras.length > 0 ? ` + ${extras.join(' + ')}` : '';
         setSuccessMsg(`Uploaded to YouTube (Video ID: ${newVideoId}${extraSummary}).`);
       } else if (pendingAction.type === 'update_metadata') {
@@ -811,6 +849,7 @@ export const PostComposer: React.FC<PostComposerProps> = ({
     } finally {
       setLiveBusy(false);
       setUploadProgress(null);
+      setUploadStageText('');
       setPendingAction(null);
     }
   };
@@ -1993,9 +2032,58 @@ export const PostComposer: React.FC<PostComposerProps> = ({
                     <input
                       type="file"
                       accept="video/*"
-                      onChange={(e) => setVideoFile(e.target.files?.[0] || null)}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0] || null;
+                        setVideoFile(file);
+                        setDetectedVideoDims(null);
+                        if (!file) return;
+                        const probeUrl = URL.createObjectURL(file);
+                        const videoEl = document.createElement('video');
+                        videoEl.preload = 'metadata';
+                        videoEl.onloadedmetadata = () => {
+                          const w = videoEl.videoWidth || 0;
+                          const h = videoEl.videoHeight || 0;
+                          const dur = Number.isFinite(videoEl.duration)
+                            ? videoEl.duration
+                            : 0;
+                          URL.revokeObjectURL(probeUrl);
+                          if (w > 0 && h > 0) {
+                            setDetectedVideoDims({ width: w, height: h, duration: dur });
+                            if (h > w && selectedPost.format !== 'short') {
+                              const nextTags = selectedPost.hashtags.some(
+                                (t) => t.toLowerCase() === '#shorts'
+                              )
+                                ? selectedPost.hashtags
+                                : ['#Shorts', ...selectedPost.hashtags].slice(0, 5);
+                              void onSavePost({
+                                ...selectedPost,
+                                format: 'short',
+                                hashtags: nextTags,
+                                thumbnail: {
+                                  ...selectedPost.thumbnail,
+                                  textAlignment:
+                                    selectedPost.thumbnail.textAlignment === 'left'
+                                      ? 'center'
+                                      : selectedPost.thumbnail.textAlignment,
+                                },
+                              });
+                            }
+                          }
+                        };
+                        videoEl.onerror = () => {
+                          URL.revokeObjectURL(probeUrl);
+                        };
+                        videoEl.src = probeUrl;
+                      }}
                       className="mt-1 block w-full text-xs text-slate-600 file:mr-3 file:rounded-md file:border file:border-slate-200 file:bg-slate-50 file:px-2.5 file:py-1.5 file:text-xs file:font-medium file:text-slate-700 hover:file:bg-slate-100"
                     />
+                    {detectedVideoDims && (
+                      <p className="mt-1 text-[11px] font-medium text-slate-600">
+                        {detectedVideoDims.height > detectedVideoDims.width
+                          ? `Detected 9:16 vertical Short (${detectedVideoDims.width}×${detectedVideoDims.height})`
+                          : `Detected 16:9 landscape video (${detectedVideoDims.width}×${detectedVideoDims.height})`}
+                      </p>
+                    )}
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-700">
@@ -2032,7 +2120,7 @@ export const PostComposer: React.FC<PostComposerProps> = ({
                 {uploadProgress !== null && (
                   <div className="space-y-1">
                     <div className="flex items-center justify-between text-[11px] font-medium text-slate-600">
-                      <span>Uploading video chunks to YouTube...</span>
+                      <span>{uploadStageText || 'Uploading video chunks to YouTube...'}</span>
                       <span className="font-mono tabular-nums">{uploadProgress}%</span>
                     </div>
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
@@ -2053,7 +2141,9 @@ export const PostComposer: React.FC<PostComposerProps> = ({
                   <UploadCloud className="h-4 w-4" />
                   <span>
                     {uploadProgress !== null
-                      ? `Uploading (${uploadProgress}%)...`
+                      ? uploadProgress >= 100 && uploadStageText
+                        ? uploadStageText
+                        : `Uploading (${uploadProgress}%)...`
                       : videoFile
                         ? isShort
                           ? `Upload & Post 9:16 Short "${videoFile.name}"`
