@@ -184,8 +184,8 @@ service cloud.firestore {
     }
 
     function isApprovalRequired() {
-      return exists(/databases/$(database)/documents/settings/platform)
-        && get(/databases/$(database)/documents/settings/platform).data.requireApproval == true;
+      return !exists(/databases/$(database)/documents/settings/platform)
+        || get(/databases/$(database)/documents/settings/platform).data.requireApproval == true;
     }
 
     function matchesAtomicInviteClaim(data, userId) {

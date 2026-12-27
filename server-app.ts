@@ -42,7 +42,7 @@ let cachedGoogleCerts: Record<string, string> | null = null;
 let cachedGoogleCertsExpiresAt = 0;
 let lastForcedCertRefreshAt = 0;
 const accountAccessCache = new Map<string, ResolvedAccountAccess>();
-const ACCOUNT_ACCESS_CACHE_TTL_MS = 15_000;
+const ACCOUNT_ACCESS_CACHE_TTL_MS = 5_000;
 const adminLoginRateMap = new Map<string, number[]>();
 const ADMIN_LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const ADMIN_LOGIN_MAX_ATTEMPTS = 10;
@@ -216,15 +216,16 @@ async function verifyFirebaseIdToken(req: Request): Promise<VerifiedFirebaseUser
 }
 
 async function resolveAccountAccess(
-  user: VerifiedFirebaseUser
+  user: VerifiedFirebaseUser,
+  options?: { bypassCache?: boolean }
 ): Promise<ResolvedAccountAccess> {
   if (user.emailVerified && user.email === SUPER_ADMIN_EMAIL) {
     return { isAdmin: true, isActive: true, cachedAt: Date.now() };
   }
 
   const now = Date.now();
-  const cached = accountAccessCache.get(user.uid);
-  if (cached && now - cached.cachedAt < ACCOUNT_ACCESS_CACHE_TTL_MS) {
+  const cached = !options?.bypassCache ? accountAccessCache.get(user.uid) : undefined;
+  if (cached && cached.isActive && now - cached.cachedAt < ACCOUNT_ACCESS_CACHE_TTL_MS) {
     return cached;
   }
 
@@ -236,6 +237,7 @@ async function resolveAccountAccess(
   let result: ResolvedAccountAccess = {
     isAdmin: false,
     isActive: false,
+    status: 'pending',
     reason: 'Your account is awaiting admin approval.',
     cachedAt: now,
   };
@@ -306,7 +308,11 @@ async function resolveAccountAccess(
     };
   }
 
-  accountAccessCache.set(user.uid, result);
+  if (result.isActive) {
+    accountAccessCache.set(user.uid, result);
+  } else {
+    accountAccessCache.delete(user.uid);
+  }
   if (accountAccessCache.size > 500) {
     for (const [k, val] of accountAccessCache.entries()) {
       if (now - val.cachedAt >= ACCOUNT_ACCESS_CACHE_TTL_MS) {
@@ -1495,11 +1501,11 @@ export function createApiApp() {
       res.status(401).json({ error: 'Please sign in with your verified Google account.' });
       return null;
     }
-    const access = await resolveAccountAccess(user);
-    if (!access.isAdmin) {
-      res.status(403).json({ error: 'Admin access required.' });
+    if (!user.emailVerified || user.email.toLowerCase() !== SUPER_ADMIN_EMAIL) {
+      res.status(403).json({ error: 'Super Admin access required.' });
       return null;
     }
+    const access = await resolveAccountAccess(user);
     req.firebaseUser = user;
     req.accountAccess = access;
     return user;
@@ -1682,7 +1688,7 @@ export function createApiApp() {
         return;
       }
 
-      const access = await resolveAccountAccess(user);
+      const access = await resolveAccountAccess(user, { bypassCache: true });
       if (access.isAdmin || access.isActive || access.status !== 'pending') {
         res.json({ ok: true, sent: false, skipped: 'not_pending' });
         return;
@@ -1768,10 +1774,13 @@ export function createApiApp() {
     next();
   });
 
-  // Admin-only enquiries inbox (requires BOTH Admin Google role AND unlocked Admin App Password)
+  // Super-Admin-only enquiries inbox (requires Super Admin email AND unlocked Admin App Password)
   app.get('/api/contact', (req: AuthenticatedRequest, res: Response) => {
-    if (!req.accountAccess?.isAdmin) {
-      res.status(403).json({ error: 'Admin access required.' });
+    if (
+      !req.firebaseUser?.emailVerified ||
+      req.firebaseUser.email.toLowerCase() !== SUPER_ADMIN_EMAIL
+    ) {
+      res.status(403).json({ error: 'Super Admin access required.' });
       return;
     }
     if (!verifySessionToken(extractAppSessionToken(req))) {
