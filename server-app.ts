@@ -4051,6 +4051,88 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
     }
   });
 
+  // 6a. Check YouTube video processingStatus so Shorts/videos finish transcoding before thumbnails.set
+  app.get(
+    '/api/youtube/videos/:youtubeVideoId/processing-status',
+    async (req: Request, res: Response) => {
+      const token = getYouTubeToken(req);
+      if (!token) {
+        res.status(401).json({ error: 'Authorization Bearer token required.' });
+        return;
+      }
+
+      const youtubeVideoId = String(req.params.youtubeVideoId || '').trim();
+      if (!youtubeVideoId || !/^[a-zA-Z0-9_-]{6,32}$/.test(youtubeVideoId)) {
+        res.status(400).json({ error: 'Valid YouTube Video ID is required.' });
+        return;
+      }
+
+      try {
+        const ytRes = await fetch(
+          `https://www.googleapis.com/youtube/v3/videos?part=processingDetails,status&id=${encodeURIComponent(
+            youtubeVideoId
+          )}`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        const parsed = await safeParseUpstreamJson<{
+          items?: Array<{
+            processingDetails?: {
+              processingStatus?: string;
+              processingFailureReason?: string;
+              processingProgress?: {
+                partsProcessed?: string;
+                partsTotal?: string;
+                timeLeftMs?: string;
+              };
+            };
+            status?: {
+              uploadStatus?: string;
+              privacyStatus?: string;
+              failureReason?: string;
+              rejectionReason?: string;
+            };
+          }>;
+        }>(ytRes);
+
+        if (!parsed.ok) {
+          res.status(parsed.status).json({
+            error:
+              parsed.errorMessage ||
+              'Unable to check YouTube video processing status.',
+          });
+          return;
+        }
+
+        const item = parsed.data?.items?.[0];
+        if (!item) {
+          res.json({
+            processingStatus: 'processing',
+            uploadStatus: 'uploaded',
+          });
+          return;
+        }
+
+        res.json({
+          processingStatus: item.processingDetails?.processingStatus || 'processing',
+          processingFailureReason:
+            item.processingDetails?.processingFailureReason || null,
+          processingProgress: item.processingDetails?.processingProgress || null,
+          uploadStatus: item.status?.uploadStatus || 'uploaded',
+          privacyStatus: item.status?.privacyStatus || null,
+          failureReason:
+            item.status?.failureReason || item.status?.rejectionReason || null,
+        });
+      } catch (err) {
+        res.status(502).json({
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Failed to check YouTube video processing status.',
+        });
+      }
+    }
+  );
+
   // 6b. Upload & set custom thumbnail on YouTube with indexing-latency retries
   app.post(
     '/api/youtube/videos/:youtubeVideoId/thumbnail',
