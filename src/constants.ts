@@ -61,6 +61,7 @@ export const THUMBNAIL_ACCENTS = [
 ];
 
 export const YOUTUBE_TAG_CHAR_LIMIT = 500;
+export const YOUTUBE_HASHTAG_MAX = 15;
 export const YOUTUBE_TITLE_OPTIMAL_MAX = 60;
 export const YOUTUBE_SHORT_TITLE_OPTIMAL_MAX = 50;
 export const YOUTUBE_TITLE_HARD_MAX = 100;
