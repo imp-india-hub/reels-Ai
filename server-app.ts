@@ -1969,6 +1969,41 @@ export function createApiApp() {
     res.json({ ok: true });
   });
 
+function normalizeSingleHashtag(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .replace(/^#+/, '')
+    .replace(/[^\p{L}\p{N}_]/gu, '');
+  return cleaned ? `#${cleaned}` : '';
+}
+
+function sanitizeHashtagList(
+  rawList: unknown[],
+  isShort: boolean,
+  maxCount = 15
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+
+  if (isShort) {
+    seen.add('#shorts');
+    out.push('#Shorts');
+  }
+
+  for (const item of rawList) {
+    if (typeof item !== 'string') continue;
+    const tag = normalizeSingleHashtag(item);
+    if (!tag) continue;
+    const key = tag.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(tag);
+    if (out.length >= maxCount) break;
+  }
+
+  return out;
+}
+
   // AI Route 1: Full SEO Package Generation
   app.post('/api/ai/optimize-post', async (req: Request, res: Response) => {
     try {
@@ -2010,7 +2045,11 @@ ${
 3. seoDescription: Tight, high-impact Shorts description whose first 100 characters pack the primary search keyword and curiosity hook (Shorts feed only displays ~100 chars initially), followed by 1 concise value takeaway paragraph and a replay/comment CTA. Do NOT include timestamps inside seoDescription.
 4. chapters: Exactly 3 fast-paced Shorts retention beats starting at 00:00 (e.g., 00:00 2-Second Hook, 00:05 Core Reveal/Action, 00:40 Seamless Loop & CTA).
 5. tags: 14 to 18 high-performing Shorts discovery tags (including "shorts", niche short-form queries, and long-tail keywords) keeping comma-joined length between 320 and 480 characters (strictly under 500).
-6. hashtags: Exactly 3 hashtags where the FIRST hashtag MUST be "#Shorts" followed by 2 niche discovery hashtags (starting with #).
+6. hashtags: 12 to 15 high-impact YouTube hashtags (single CamelCase/lowercase token starting with #, no spaces, strictly max 15) covering all 4 pillars in order:
+   - Required: "#Shorts" FIRST, plus 1-2 core topic/brand anchor hashtags
+   - Hooks: 3-4 curiosity/action/emotion hook hashtags tailored to the video angle
+   - Niches: 4-5 targeted sub-niche and audience hashtags
+   - Reach: 3-4 high-volume broad discovery hashtags (e.g., #YouTubeShorts, #ViralShorts, broad category hashtags)
 7. pinnedComment: A short, low-friction poll or 1-word answer prompt designed to keep viewers reading comments while the Short loops for extra watch time.
 8. thumbnailHeadline: 1-2 ultra-bold uppercase words (max 14 chars) centered for 9:16 vertical Shorts cover legibility.
 9. thumbnailSubheadline: 2 punchy words (max 16 chars) creating tension with the title.
@@ -2021,7 +2060,11 @@ ${
 3. seoDescription: A compelling YouTube description whose first 150 characters hook the viewer AND front-load the primary search keyword naturally. Include 2 crisp paragraphs explaining what viewers will gain plus a natural subscribe/comment CTA. Do NOT include chapter timestamps inside seoDescription (return chapters separately).
 4. chapters: 5-6 clear timestamp chapters starting at 00:00 that use searchable topic labels.
 5. tags: 14 to 18 high-performing YouTube tags mixing broad category terms, mid-tail phrases, and long-tail search queries. Keep total comma-joined character length between 340 and 480 characters (strictly under YouTube's 500-character limit).
-6. hashtags: Exactly 3 relevant searchable hashtags (starting with #) to appear above the title.
+6. hashtags: 12 to 15 high-impact YouTube hashtags (single token starting with #, no spaces, strictly max 15 — YouTube displays top 3 above title and indexes up to 15) covering all 4 pillars:
+   - Required: 2 core topic/channel anchor hashtags (top 3 shown above title)
+   - Hooks: 3-4 curiosity/outcome/action hook hashtags
+   - Niches: 4-5 targeted sub-niche & audience discovery hashtags
+   - Reach: 4-5 high-volume broad discovery hashtags
 7. pinnedComment: A conversation-starting pinned comment tailored to spark thoughtful discussion right after publishing.
 8. thumbnailHeadline: 2-3 punchy uppercase words (max 18 chars) that complement (never repeat verbatim) the title for a 1280x720 16:9 thumbnail.
 9. thumbnailSubheadline: 2-3 supporting words (max 20 chars).
@@ -2075,8 +2118,205 @@ ${
         },
       });
 
-      const parsed = JSON.parse((response.text ?? '{}').trim());
+      const parsed = JSON.parse((response.text ?? '{}').trim()) as Record<string, unknown>;
+      if (Array.isArray(parsed.hashtags)) {
+        parsed.hashtags = sanitizeHashtagList(parsed.hashtags, isShort, 15);
+      }
       res.json(parsed);
+    } catch (err) {
+      const formatted = formatGeminiError(err);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  // AI Route 1b: Max # Hashtags Finder (Required, Reach, Hooks, Niches — up to 15 indexed hashtags)
+  app.post('/api/ai/research-hashtags', async (req: Request, res: Response) => {
+    try {
+      const { channel, topicBrief, title, description, format, targetKeywords } =
+        req.body as {
+          channel?: YouTubeChannel;
+          topicBrief?: string;
+          title?: string;
+          description?: string;
+          format?: 'long_form' | 'short';
+          targetKeywords?: string;
+        };
+
+      const seedContext = [title, topicBrief, description, targetKeywords]
+        .filter((s) => typeof s === 'string' && s.trim().length > 0)
+        .join(' | ');
+      if (!seedContext.trim()) {
+        res.status(400).json({
+          error: 'Add a video title, topic brief, or description before finding max hashtags.',
+        });
+        return;
+      }
+
+      const isShort = format === 'short';
+      const ai = getAiClient();
+
+      const prompt = `You are a YouTube algorithm & hashtag discovery strategist.
+Find the MAXIMUM optimal set of 15 unique YouTube "#" hashtags (YouTube indexes up to 15 hashtags per video; exceeding 15 causes YouTube to ignore them) organized across 4 strategic categories:
+
+Channel Name: ${channel?.name || 'YouTube Channel'} (${channel?.handle || '@creator'})
+Channel Niche: ${channel?.niche || 'General'}
+Target Audience: ${channel?.targetAudience || 'YouTube viewers'}
+Core Keywords: ${(channel?.keywordPillars || []).join(', ')}
+Video Format: ${isShort ? 'YouTube Short (9:16 vertical, <= 60s)' : 'Long-form YouTube Video (16:9)'}
+Video Title: ${title || '(untitled)'}
+Topic Brief: ${topicBrief || '(none)'}
+Description Excerpt: ${(description || '').slice(0, 300) || '(none)'}
+Priority Keywords: ${targetKeywords || '(auto)'}
+
+Category targets (strictly NO spaces inside any hashtag, each starting with #):
+1. required (2-3 hashtags): ${
+        isShort
+          ? 'MUST include "#Shorts" first, plus 1-2 essential topic/brand anchor hashtags (shown above the title).'
+          : 'Core primary topic & brand anchor hashtags (top 3 shown above the title).'
+      }
+2. reach (4-5 hashtags): High-volume broad discovery hashtags for maximum Shorts shelf / browse impressions.
+3. hooks (3-4 hashtags): Curiosity, action, transformation, or emotional-hook hashtags matching the title/hook angle.
+4. niches (4-5 hashtags): Targeted sub-niche, audience-identity, and long-tail search hashtags.
+
+Total unique hashtags across all 4 categories MUST sum to 14-15 (strictly <= 15). Each item needs "tag" (#ExampleTag) and a concise 5-10 word "reason".`;
+
+      const responseSchema = {
+        type: 'object',
+        properties: {
+          strategySummary: { type: 'string' },
+          required: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                tag: { type: 'string' },
+                reason: { type: 'string' },
+              },
+              required: ['tag', 'reason'],
+            },
+          },
+          reach: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                tag: { type: 'string' },
+                reason: { type: 'string' },
+              },
+              required: ['tag', 'reason'],
+            },
+          },
+          hooks: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                tag: { type: 'string' },
+                reason: { type: 'string' },
+              },
+              required: ['tag', 'reason'],
+            },
+          },
+          niches: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                tag: { type: 'string' },
+                reason: { type: 'string' },
+              },
+              required: ['tag', 'reason'],
+            },
+          },
+        },
+        required: ['strategySummary', 'required', 'reach', 'hooks', 'niches'],
+      };
+
+      let interaction: Awaited<ReturnType<typeof ai.interactions.create>> | null = null;
+      let lastErr: unknown;
+      for (const modelName of ['gemini-4-hydrogen', 'gemini-helium'] as const) {
+        try {
+          interaction = await withTimeout(
+            ai.interactions.create({
+              model: modelName,
+              input: prompt,
+              store: false,
+              response_format: {
+                type: 'text',
+                mime_type: 'application/json',
+                schema: responseSchema,
+              },
+            }),
+            20000,
+            modelName
+          );
+          break;
+        } catch (err) {
+          lastErr = err;
+          if (!isTransientGeminiError(err)) {
+            throw err;
+          }
+        }
+      }
+
+      if (!interaction) {
+        throw lastErr || new Error('AI hashtag research timed out.');
+      }
+
+      const rawJson = interaction.output_text?.trim() || '{}';
+      const parsed = JSON.parse(rawJson) as {
+        strategySummary?: string;
+        required?: Array<{ tag?: string; reason?: string }>;
+        reach?: Array<{ tag?: string; reason?: string }>;
+        hooks?: Array<{ tag?: string; reason?: string }>;
+        niches?: Array<{ tag?: string; reason?: string }>;
+      };
+
+      const seenGlobal = new Set<string>();
+      const cleanBucket = (
+        items: Array<{ tag?: string; reason?: string }> | undefined,
+        forceShortsFirst = false
+      ) => {
+        const bucket: Array<{ tag: string; reason: string }> = [];
+        if (forceShortsFirst && !seenGlobal.has('#shorts')) {
+          seenGlobal.add('#shorts');
+          bucket.push({
+            tag: '#Shorts',
+            reason: 'Required for YouTube Shorts shelf indexing',
+          });
+        }
+        for (const item of items || []) {
+          if (seenGlobal.size >= 15) break;
+          const cleanTag = normalizeSingleHashtag(item?.tag || '');
+          if (!cleanTag) continue;
+          const lower = cleanTag.toLowerCase();
+          if (seenGlobal.has(lower)) continue;
+          seenGlobal.add(lower);
+          bucket.push({
+            tag: cleanTag,
+            reason: (item?.reason || '').trim() || 'High-discovery hashtag',
+          });
+        }
+        return bucket;
+      };
+
+      const required = cleanBucket(parsed.required, isShort);
+      const hooks = cleanBucket(parsed.hooks, false);
+      const niches = cleanBucket(parsed.niches, false);
+      const reach = cleanBucket(parsed.reach, false);
+
+      const hashtags = [
+        ...required.map((x) => x.tag),
+        ...hooks.map((x) => x.tag),
+        ...niches.map((x) => x.tag),
+        ...reach.map((x) => x.tag),
+      ].slice(0, 15);
+
+      res.json({
+        strategySummary: parsed.strategySummary || '',
+        groups: { required, reach, hooks, niches },
+        hashtags,
+      });
     } catch (err) {
       const formatted = formatGeminiError(err);
       res.status(formatted.status).json({ error: formatted.message });
