@@ -3510,27 +3510,101 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
 
     const importedPosts: VideoPost[] = [];
 
+    const syncImportedPostRecord = (newVidPost: VideoPost) => {
+      importedPosts.push(newVidPost);
+      const existingIdx = db.posts.findIndex(
+        (p) => p.youtubeVideoId === newVidPost.youtubeVideoId
+      );
+      if (existingIdx === -1) {
+        db.posts.unshift(newVidPost);
+        return;
+      }
+      const existing = db.posts[existingIdx];
+      const hasCustomOverlay = Boolean(
+        existing.thumbnail?.headline?.trim() ||
+          existing.thumbnail?.subheadline?.trim() ||
+          existing.thumbnail?.kicker?.trim()
+      );
+      const curBg = existing.thumbnail?.bgImageUrl || '';
+      const shouldRefreshThumb =
+        !hasCustomOverlay ||
+        !curBg ||
+        curBg.startsWith('/src/assets/') ||
+        curBg.includes('i.ytimg.com');
+      db.posts[existingIdx] = {
+        ...existing,
+        privacyStatus: newVidPost.privacyStatus,
+        status: newVidPost.status,
+        thumbnail: shouldRefreshThumb
+          ? {
+              ...existing.thumbnail,
+              bgImageUrl: newVidPost.thumbnail.bgImageUrl,
+            }
+          : existing.thumbnail,
+        updatedAt: new Date().toISOString(),
+      };
+    };
+
     if (importVideos) {
       let importedViaApi = false;
       if (token) {
         try {
-          const searchVidRes = await fetch(
-            `https://www.googleapis.com/youtube/v3/search?part=id&channelId=${encodeURIComponent(
+          let videoIds: string[] = [];
+
+          // Prefer channel uploads playlistItems (returns immediate Public, Unlisted, Private & Scheduled uploads)
+          const chDetailsRes = await fetch(
+            `https://www.googleapis.com/youtube/v3/channels?part=contentDetails&id=${encodeURIComponent(
               incoming.youtubeChannelId
-            )}&type=video&order=date&maxResults=6`,
+            )}`,
             { headers: { Authorization: `Bearer ${token}` } }
           );
-          const searchVidParsed = await safeParseUpstreamJson<{
-            items?: Array<{ id?: { videoId?: string } }>;
-          }>(searchVidRes);
-          const videoIds = (searchVidParsed.data?.items || [])
-            .map((i) => i.id?.videoId)
-            .filter((id): id is string => Boolean(id));
+          const chDetailsParsed = await safeParseUpstreamJson<{
+            items?: Array<{
+              contentDetails?: { relatedPlaylists?: { uploads?: string } };
+            }>;
+          }>(chDetailsRes);
+          const uploadsPlaylistId =
+            chDetailsParsed.data?.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
 
-          if (searchVidParsed.ok && videoIds.length > 0) {
+          if (uploadsPlaylistId) {
+            const plRes = await fetch(
+              `https://www.googleapis.com/youtube/v3/playlistItems?part=snippet,contentDetails&playlistId=${encodeURIComponent(
+                uploadsPlaylistId
+              )}&maxResults=12`,
+              { headers: { Authorization: `Bearer ${token}` } }
+            );
+            const plParsed = await safeParseUpstreamJson<{
+              items?: Array<{
+                contentDetails?: { videoId?: string };
+                snippet?: { resourceId?: { videoId?: string } };
+              }>;
+            }>(plRes);
+            if (plParsed.ok && Array.isArray(plParsed.data?.items)) {
+              videoIds = plParsed.data.items
+                .map((i) => i.contentDetails?.videoId || i.snippet?.resourceId?.videoId)
+                .filter((id): id is string => Boolean(id));
+            }
+          }
+
+          if (videoIds.length === 0) {
+            const searchVidRes = await fetch(
+              `https://www.googleapis.com/youtube/v3/search?part=id&channelId=${encodeURIComponent(
+                incoming.youtubeChannelId
+              )}&type=video&order=date&maxResults=8`,
+              { headers: { Authorization: `Bearer ${token}` } }
+            );
+            const searchVidParsed = await safeParseUpstreamJson<{
+              items?: Array<{ id?: { videoId?: string } }>;
+            }>(searchVidRes);
+            videoIds = (searchVidParsed.data?.items || [])
+              .map((i) => i.id?.videoId)
+              .filter((id): id is string => Boolean(id));
+          }
+
+          if (videoIds.length > 0) {
             const videosRes = await fetch(
               `https://www.googleapis.com/youtube/v3/videos?part=snippet,status&id=${encodeURIComponent(
-                videoIds.join(',')
+                videoIds.slice(0, 12).join(',')
               )}`,
               { headers: { Authorization: `Bearer ${token}` } }
             );
@@ -3544,6 +3618,7 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
                   publishedAt?: string;
                   thumbnails?: {
                     maxres?: { url?: string };
+                    standard?: { url?: string };
                     high?: { url?: string };
                     medium?: { url?: string };
                   };
@@ -3567,6 +3642,7 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
                       : 'draft';
                 const thumbUrl =
                   item.snippet?.thumbnails?.maxres?.url ||
+                  item.snippet?.thumbnails?.standard?.url ||
                   item.snippet?.thumbnails?.high?.url ||
                   item.snippet?.thumbnails?.medium?.url ||
                   '/src/assets/images/thumb_bg_studio_1795938059963.jpg';
@@ -3608,10 +3684,7 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
                   seoNotes: ['Fetched live from connected YouTube channel'],
                   updatedAt: new Date().toISOString(),
                 };
-                importedPosts.push(newVidPost);
-                if (!db.posts.some((p) => p.youtubeVideoId === item.id)) {
-                  db.posts.unshift(newVidPost);
-                }
+                syncImportedPostRecord(newVidPost);
               }
             }
           }
@@ -3656,10 +3729,7 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
               seoNotes: ['Fetched live from YouTube channel feed'],
               updatedAt: new Date().toISOString(),
             };
-            importedPosts.push(newVidPost);
-            if (!db.posts.some((p) => p.youtubeVideoId === vid.id)) {
-              db.posts.unshift(newVidPost);
-            }
+            syncImportedPostRecord(newVidPost);
           }
         } catch {
           // Channel import still succeeds even if feed has no videos
@@ -3977,6 +4047,202 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'YouTube delete error.',
+      });
+    }
+  });
+
+  // 6b. Upload & set custom thumbnail on YouTube with indexing-latency retries
+  app.post(
+    '/api/youtube/videos/:youtubeVideoId/thumbnail',
+    async (req: Request, res: Response) => {
+      const token = getYouTubeToken(req);
+      if (!token) {
+        res.status(401).json({ error: 'Authorization Bearer token required.' });
+        return;
+      }
+
+      const youtubeVideoId = String(req.params.youtubeVideoId || '').trim();
+      if (!youtubeVideoId || !/^[a-zA-Z0-9_-]{6,32}$/.test(youtubeVideoId)) {
+        res.status(400).json({ error: 'Valid YouTube Video ID is required.' });
+        return;
+      }
+
+      const body = req.body as { imageDataUrl?: unknown };
+      const rawDataUrl =
+        typeof body.imageDataUrl === 'string' ? body.imageDataUrl.trim() : '';
+      const match = rawDataUrl.match(
+        /^data:(image\/(?:jpeg|png));base64,([A-Za-z0-9+/=]+)$/
+      );
+      if (!match) {
+        res.status(400).json({
+          error: 'A valid base64 JPEG or PNG thumbnail data URL is required.',
+        });
+        return;
+      }
+
+      const mimeType = match[1];
+      const imageBuffer = Buffer.from(match[2], 'base64');
+      if (imageBuffer.length === 0 || imageBuffer.length > 2 * 1024 * 1024) {
+        res.status(400).json({
+          error:
+            'Thumbnail image must be non-empty and under YouTube’s 2 MB limit.',
+        });
+        return;
+      }
+
+      const retryDelaysMs = [1200, 2200, 3200];
+      const retryableStatuses = new Set([404, 409, 412, 429, 500, 502, 503, 504]);
+      const maxAttempts = retryDelaysMs.length + 1;
+
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        try {
+          const uploadRes = await fetch(
+            `https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${encodeURIComponent(
+              youtubeVideoId
+            )}&uploadType=media`,
+            {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${token}`,
+                'Content-Type': mimeType,
+              },
+              body: new Uint8Array(imageBuffer),
+            }
+          );
+
+          const parsed = await safeParseUpstreamJson<{
+            items?: Array<{
+              maxres?: { url?: string };
+              standard?: { url?: string };
+              high?: { url?: string };
+              medium?: { url?: string };
+              default?: { url?: string };
+            }>;
+            error?: {
+              errors?: Array<{ reason?: string; message?: string }>;
+            };
+          }>(uploadRes);
+
+          if (parsed.ok) {
+            const thumbSet = parsed.data?.items?.[0];
+            const thumbnailUrl =
+              thumbSet?.maxres?.url ||
+              thumbSet?.standard?.url ||
+              thumbSet?.high?.url ||
+              thumbSet?.medium?.url ||
+              thumbSet?.default?.url ||
+              undefined;
+            res.json({ ok: true, thumbnailUrl });
+            return;
+          }
+
+          if (
+            retryableStatuses.has(parsed.status) &&
+            attempt < retryDelaysMs.length
+          ) {
+            await new Promise((r) => setTimeout(r, retryDelaysMs[attempt]));
+            continue;
+          }
+
+          if (parsed.status === 403) {
+            const reason = parsed.data?.error?.errors?.[0]?.reason;
+            res.status(403).json({
+              error: `YouTube API 403 (${
+                reason || parsed.errorMessage || 'forbidden'
+              }): Custom thumbnails require Intermediate Features (phone verification) on your channel in YouTube Studio → Settings → Channel → Feature eligibility.`,
+            });
+            return;
+          }
+
+          res.status(parsed.status === 200 ? 502 : parsed.status).json({
+            error:
+              parsed.errorMessage ||
+              `YouTube returned HTTP ${parsed.status} while uploading thumbnail.`,
+          });
+          return;
+        } catch (err) {
+          if (attempt < retryDelaysMs.length) {
+            await new Promise((r) => setTimeout(r, retryDelaysMs[attempt]));
+            continue;
+          }
+          res.status(502).json({
+            error:
+              err instanceof Error
+                ? err.message
+                : 'Failed to upload custom thumbnail to YouTube.',
+          });
+          return;
+        }
+      }
+    }
+  );
+
+  // 6c. SSRF-hardened YouTube/Google image CDN proxy for CORS-clean canvas rendering
+  const ALLOWED_YT_IMAGE_HOSTS = new Set([
+    'i.ytimg.com',
+    'i1.ytimg.com',
+    'i2.ytimg.com',
+    'i3.ytimg.com',
+    'i4.ytimg.com',
+    'i9.ytimg.com',
+    'img.youtube.com',
+    'yt3.ggpht.com',
+    'yt3.googleusercontent.com',
+    'lh3.googleusercontent.com',
+  ]);
+
+  app.get('/api/youtube/image-proxy', async (req: Request, res: Response) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    if (!rawUrl) {
+      res.status(400).json({ error: 'Image URL is required.' });
+      return;
+    }
+
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(rawUrl);
+    } catch {
+      res.status(400).json({ error: 'Invalid image URL.' });
+      return;
+    }
+
+    const host = parsedUrl.hostname.toLowerCase();
+    if (
+      parsedUrl.protocol !== 'https:' ||
+      parsedUrl.username ||
+      parsedUrl.password ||
+      parsedUrl.port ||
+      !ALLOWED_YT_IMAGE_HOSTS.has(host)
+    ) {
+      res.status(403).json({ error: 'Image host is not in the YouTube CDN allowlist.' });
+      return;
+    }
+
+    try {
+      const upstream = await fetch(parsedUrl.toString(), {
+        redirect: 'error',
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!upstream.ok) {
+        res.status(upstream.status).json({ error: 'Upstream thumbnail image unavailable.' });
+        return;
+      }
+      const contentType = (upstream.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      if (!contentType.startsWith('image/')) {
+        res.status(415).json({ error: 'Upstream resource is not an image.' });
+        return;
+      }
+      const arrayBuf = await upstream.arrayBuffer();
+      if (arrayBuf.byteLength === 0 || arrayBuf.byteLength > 5 * 1024 * 1024) {
+        res.status(413).json({ error: 'Upstream image exceeds maximum allowed size.' });
+        return;
+      }
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.send(Buffer.from(arrayBuf));
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Failed to fetch upstream thumbnail image.',
       });
     }
   });
