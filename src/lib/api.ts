@@ -176,6 +176,66 @@ export async function uploadYouTubeThumbnailDirect(
   return { thumbnailUrl: res.thumbnailUrl };
 }
 
+export async function waitForYouTubeVideoProcessing(
+  accessToken: string,
+  videoId: string,
+  onProgress?: (status: string, attempt: number) => void
+): Promise<void> {
+  const maxAttempts = 36; // ~90s max wait (2.5s interval)
+  const pollIntervalMs = 2500;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const statusRes = await safeFetchJson<{
+        processingStatus?: string;
+        processingFailureReason?: string | null;
+        uploadStatus?: string;
+        failureReason?: string | null;
+      }>(
+        `/api/youtube/videos/${encodeURIComponent(videoId)}/processing-status`,
+        {
+          headers: { 'X-YouTube-Token': accessToken },
+        }
+      );
+
+      const procStatus = (statusRes.processingStatus || 'processing').toLowerCase();
+      const uploadStatus = (statusRes.uploadStatus || '').toLowerCase();
+      onProgress?.(procStatus, attempt);
+
+      if (
+        procStatus === 'failed' ||
+        procStatus === 'terminated' ||
+        uploadStatus === 'failed' ||
+        uploadStatus === 'rejected'
+      ) {
+        throw new Error(
+          statusRes.failureReason ||
+            statusRes.processingFailureReason ||
+            `YouTube video processing ${procStatus || uploadStatus}.`
+        );
+      }
+
+      if (procStatus === 'succeeded') {
+        // Brief settle buffer so Shorts transcoding commits before thumbnails.set
+        await new Promise((r) => setTimeout(r, 1500));
+        return;
+      }
+    } catch (err) {
+      if (
+        err instanceof Error &&
+        /processing (failed|terminated)|rejected/i.test(err.message)
+      ) {
+        throw err;
+      }
+      // Transient polling error: keep waiting until maxAttempts
+    }
+
+    if (attempt < maxAttempts) {
+      await new Promise((r) => setTimeout(r, pollIntervalMs));
+    }
+  }
+}
+
 export async function uploadThumbnailWithFormatFallback(
   accessToken: string,
   videoId: string,
@@ -189,7 +249,13 @@ export async function uploadThumbnailWithFormatFallback(
       return { ratio: '9:16', thumbnailUrl: res.thumbnailUrl };
     } catch (err) {
       const status = (err as { status?: number })?.status;
-      if (status === 400 || status === 422) {
+      if (
+        status === 400 ||
+        status === 413 ||
+        status === 415 ||
+        status === 422 ||
+        status === 500
+      ) {
         const wideBlob = await renderBlob('long_form');
         const res = await uploadYouTubeThumbnailDirect(accessToken, videoId, wideBlob);
         return { ratio: '16:9', thumbnailUrl: res.thumbnailUrl };
