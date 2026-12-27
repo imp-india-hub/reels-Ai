@@ -109,11 +109,16 @@ export const PostComposer: React.FC<PostComposerProps> = ({
   const [newTagInput, setNewTagInput] = useState('');
   const [newHashtagInput, setNewHashtagInput] = useState('');
   const [optimizing, setOptimizing] = useState(false);
+  const [optimizedDone, setOptimizedDone] = useState(false);
   const [researchingTags, setResearchingTags] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setOptimizedDone(false);
+  }, [selectedPost?.id]);
 
   // Live YouTube Publishing Controls
   const [videoFile, setVideoFile] = useState<File | null>(null);
@@ -856,7 +861,9 @@ export const PostComposer: React.FC<PostComposerProps> = ({
 
   const handleOptimizeAll = async () => {
     setOptimizing(true);
+    setOptimizedDone(false);
     setErrorMsg(null);
+    setSuccessMsg(null);
     try {
       const data = await safeFetchJson<{
         recommendedTitle?: string;
@@ -901,6 +908,8 @@ export const PostComposer: React.FC<PostComposerProps> = ({
         },
       };
       await onSavePost(nextPost);
+      setOptimizedDone(true);
+      setSuccessMsg('Post is optimised! SEO title, description, tags, and thumbnail copy updated.');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to run SEO optimization.');
     } finally {
@@ -1266,6 +1275,16 @@ export const PostComposer: React.FC<PostComposerProps> = ({
                 </span>
               </button>
             </div>
+
+            {!optimizing && optimizedDone && (
+              <div
+                role="status"
+                className="mt-3 flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800"
+              >
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                <span>Post is optimised</span>
+              </div>
+            )}
 
             {/* Prominent Post Format Selector */}
             <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
