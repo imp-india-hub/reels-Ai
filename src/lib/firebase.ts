@@ -96,7 +96,7 @@ export function formatFriendlyFirestoreError(err: unknown): string {
     return 'Firestore daily free quota has been reached. Quota resets at midnight Pacific time.';
   }
   if (lower.includes('permission') || lower.includes('insufficient')) {
-    return 'Permission denied. Make sure you are signed in with a verified Admin Google account.';
+    return 'Permission denied. Please sign in with your verified Google account or contact the admin if your approval is pending.';
   }
   if (lower.includes('offline')) {
     return 'Unable to reach Firestore right now. Please check your internet connection and retry.';

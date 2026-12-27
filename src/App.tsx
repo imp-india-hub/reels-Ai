@@ -30,9 +30,11 @@ import type {
   YouTubeSearchChannelResult,
 } from './types';
 import {
+  connectAdditionalOwnerChannel,
   getAccessTokenForChannel,
   getAllAccessTokens,
   googleSignIn,
+  hasDirectChannelToken,
   initAuth,
   logout,
   registerChannelTokens,
@@ -175,6 +177,7 @@ export default function App() {
   const [, setTokenVersion] = useState(0);
   const [signingIn, setSigningIn] = useState(false);
   const [syncingLive, setSyncingLive] = useState(false);
+  const [connectingAdditional, setConnectingAdditional] = useState(false);
   const [missingChannelIds, setMissingChannelIds] = useState<string[]>([]);
   const [needsYouTubeReauth, setNeedsYouTubeReauth] = useState(false);
   const [channelSearchOpen, setChannelSearchOpen] = useState(false);
@@ -190,6 +193,7 @@ export default function App() {
   // Firestore user account & RBAC state
   const [userAccount, setUserAccount] = useState<UserAccount | null>(null);
   const [accountRefreshing, setAccountRefreshing] = useState(false);
+  const [accountLoadError, setAccountLoadError] = useState<string | null>(null);
   const channelsCountRef = useRef(0);
   const notifiedPendingUidsRef = useRef<Set<string>>(new Set());
   const channelsRef = useRef<YouTubeChannel[]>([]);
@@ -204,13 +208,17 @@ export default function App() {
     userAccountRef.current = userAccount;
   }, [userAccount]);
 
+  const isSuperAdmin = useMemo(
+    () => Boolean(authUser?.emailVerified && isSuperAdminEmail(authUser.email)),
+    [authUser]
+  );
+
   const isAdminUser = useMemo(
     () =>
       Boolean(
-        authUser?.emailVerified &&
-          (userAccount?.role === 'admin' || isSuperAdminEmail(authUser.email))
+        isSuperAdmin || (authUser?.emailVerified && userAccount?.role === 'admin')
       ),
-    [authUser, userAccount]
+    [isSuperAdmin, authUser, userAccount]
   );
 
   const accountBlockReason = useMemo<'pending' | 'suspended' | 'expired' | null>(() => {
@@ -220,6 +228,19 @@ export default function App() {
     if (isAccountExpired(userAccount)) return 'expired';
     return null;
   }, [authUser, isAdminUser, userAccount]);
+
+  const accountResolving = Boolean(
+    authUser && authUser.emailVerified && !isSuperAdmin && userAccount === null && !accountLoadError
+  );
+
+  const canAccessWorkspace = Boolean(
+    authUser &&
+      (isSuperAdmin ||
+        (authUser.emailVerified &&
+          userAccount !== null &&
+          (userAccount.role === 'admin' ||
+            (userAccount.status === 'active' && !isAccountExpired(userAccount)))))
+  );
 
   const authUidRef = useRef<string>('');
   useEffect(() => {
@@ -296,7 +317,12 @@ export default function App() {
     async (
       token: string,
       accountOverride?: UserAccount | null,
-      options?: { preserveError?: boolean; emailHint?: string | null }
+      options?: {
+        preserveError?: boolean;
+        emailHint?: string | null;
+        singleTokenOnly?: boolean;
+        explicitSync?: boolean;
+      }
     ) => {
       setSyncingLive(true);
       try {
@@ -307,28 +333,59 @@ export default function App() {
           return;
         }
         const limitCap =
-          !acct || isAcctAdmin || acct.channelLimit === -1 ? 15 : acct.channelLimit;
-        const allTokens = getAllAccessTokens();
-        const data = await safeFetchJson<{
-          channels?: YouTubeSearchChannelResult[];
-          apiNotice?: string;
-        }>('/api/youtube/my-channels', {
-          headers: {
-            'X-YouTube-Token': token,
-            'X-YouTube-Tokens': JSON.stringify(
-              allTokens.length > 0 ? allTokens : [token]
-            ),
-          },
-        });
-        setNeedsYouTubeReauth(false);
-        if (data.apiNotice) {
-          setErrorMsg(data.apiNotice);
+          !acct || isAcctAdmin || acct.channelLimit === -1 ? 50 : acct.channelLimit;
+        const tokensToCheck = options?.singleTokenOnly
+          ? [token]
+          : Array.from(new Set([token, ...getAllAccessTokens()].filter(Boolean)));
+
+        const discoveredByChannelId = new Map<
+          string,
+          { ch: YouTubeSearchChannelResult; token: string }
+        >();
+        let anyNotice: string | null = null;
+        let lastSyncError: unknown = null;
+        let hadSuccessResponse = false;
+
+        for (const tok of tokensToCheck) {
+          try {
+            const data = await safeFetchJson<{
+              channels?: YouTubeSearchChannelResult[];
+              apiNotice?: string;
+            }>('/api/youtube/my-channels', {
+              headers: {
+                'X-YouTube-Token': tok,
+              },
+            });
+            hadSuccessResponse = true;
+            if (data.apiNotice && !anyNotice) {
+              anyNotice = data.apiNotice;
+            }
+            const channelsForTok = Array.isArray(data.channels) ? data.channels : [];
+            const idsForTok = channelsForTok
+              .map((c) => c.youtubeChannelId)
+              .filter(Boolean);
+            if (idsForTok.length > 0) {
+              registerChannelTokens(tok, idsForTok);
+            }
+            for (const ch of channelsForTok) {
+              if (ch.youtubeChannelId && !discoveredByChannelId.has(ch.youtubeChannelId)) {
+                discoveredByChannelId.set(ch.youtubeChannelId, { ch, token: tok });
+              }
+            }
+          } catch (tokErr) {
+            lastSyncError = tokErr;
+          }
         }
-        const ownChannels = Array.isArray(data.channels) ? data.channels : [];
-        registerChannelTokens(
-          token,
-          ownChannels.map((c) => c.youtubeChannelId).filter(Boolean)
-        );
+
+        if (!hadSuccessResponse && lastSyncError) {
+          throw lastSyncError;
+        }
+
+        setNeedsYouTubeReauth(false);
+        if (anyNotice) {
+          setErrorMsg(anyNotice);
+        }
+        const ownChannels = Array.from(discoveredByChannelId.values()).map((x) => x.ch);
         setTokenVersion((v) => v + 1);
 
         if (ownChannels.length > 0) {
@@ -336,7 +393,8 @@ export default function App() {
           let importedNewCount = 0;
           let firstImportError: string | null = null;
           const existingCount = channelsCountRef.current;
-          const maxToImport = Math.min(15, Math.max(1, limitCap));
+          const maxToImport = Math.min(50, Math.max(1, limitCap));
+          const allTokensNow = getAllAccessTokens();
           for (const ch of ownChannels.slice(0, maxToImport)) {
             const existingChannel = channelsRef.current.find(
               (c) => c.youtubeChannelId && c.youtubeChannelId === ch.youtubeChannelId
@@ -354,7 +412,10 @@ export default function App() {
               );
               break;
             }
-            const channelTok = getAccessTokenForChannel(ch.youtubeChannelId) || token;
+            const channelTok =
+              discoveredByChannelId.get(ch.youtubeChannelId)?.token ||
+              getAccessTokenForChannel(ch.youtubeChannelId) ||
+              token;
             try {
               const imported = await safeFetchJson<{
                 channel: YouTubeChannel;
@@ -365,7 +426,7 @@ export default function App() {
                   'Content-Type': 'application/json',
                   'X-YouTube-Token': channelTok,
                   'X-YouTube-Tokens': JSON.stringify(
-                    allTokens.length > 0 ? allTokens : [channelTok]
+                    allTokensNow.length > 0 ? allTokensNow : [channelTok]
                   ),
                 },
                 body: JSON.stringify({
@@ -402,12 +463,20 @@ export default function App() {
           if (firstImportError && !options?.preserveError) {
             setErrorMsg(firstImportError);
           }
-        } else if (!data.apiNotice && !options?.preserveError) {
+        } else if (
+          !anyNotice &&
+          !options?.preserveError &&
+          (options?.singleTokenOnly || options?.explicitSync)
+        ) {
           const emailLabel = options?.emailHint || acct?.email || 'this Google account';
           setErrorMsg(
-            `No YouTube channel was found on ${emailLabel}. Make sure you signed in with the Google account that owns your YouTube channel, or click "Reconnect Google" to choose another account and approve YouTube permissions.`
+            options?.singleTokenOnly
+              ? `No YouTube channel was found on that Google selection (${emailLabel}). Inside Google's popup, pick the Brand Account channel name instead of your personal profile.`
+              : `No owned YouTube channel was found on ${emailLabel}. If you were invited as Owner on a Brand Account, click "Connect Owner / Brand Channel" below to select it.`
           );
-          setNeedsYouTubeReauth(true);
+          if (!options?.singleTokenOnly) {
+            setNeedsYouTubeReauth(true);
+          }
         }
 
         // Verify saved channels still exist publicly on YouTube
@@ -502,10 +571,12 @@ export default function App() {
   useEffect(() => {
     if (!authUid || !authUser || !authEmailVerified) {
       setUserAccount(null);
+      setAccountLoadError(null);
       return;
     }
     let active = true;
     let unsubscribe: (() => void) | null = null;
+    setAccountLoadError(null);
 
     const maybeNotifyPendingAdmin = (acct: UserAccount) => {
       if (acct.role === 'admin' || acct.status !== 'pending') return;
@@ -524,6 +595,7 @@ export default function App() {
       .then((acct) => {
         if (!active) return;
         setUserAccount(acct);
+        setAccountLoadError(null);
         maybeNotifyPendingAdmin(acct);
         unsubscribe = subscribeUserAccount(
           authUid,
@@ -531,7 +603,13 @@ export default function App() {
             if (!active) return;
             if (liveAcct) {
               setUserAccount(liveAcct);
+              setAccountLoadError(null);
               maybeNotifyPendingAdmin(liveAcct);
+            } else {
+              setUserAccount(null);
+              setAccountLoadError(
+                'Your access request was removed by an administrator. Contact support or retry below.'
+              );
             }
           },
           (err) => {
@@ -542,7 +620,9 @@ export default function App() {
       })
       .catch((err) => {
         if (!active) return;
-        setErrorMsg(formatFriendlyFirestoreError(err));
+        const msg = formatFriendlyFirestoreError(err);
+        setAccountLoadError(msg);
+        setErrorMsg(msg);
       });
 
     return () => {
@@ -561,21 +641,25 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [authUid, userAccount, workspace.channels.length]);
 
-  // Redirect non-admin users away from admin-only tabs
+  // Redirect non-super-admin users away from super-admin-only tabs
   useEffect(() => {
-    if (!isAdminUser && (activeTab === 'users' || activeTab === 'enquiries')) {
+    if (!isSuperAdmin && (activeTab === 'users' || activeTab === 'enquiries')) {
       setActiveTab('overview');
     }
-  }, [isAdminUser, activeTab]);
+  }, [isSuperAdmin, activeTab]);
 
   const handleRefreshAccount = useCallback(async () => {
     if (!authUser) return;
     setAccountRefreshing(true);
+    setAccountLoadError(null);
     try {
       const updated = await ensureUserAccount(authUser, channelsCountRef.current);
       setUserAccount(updated);
+      setErrorMsg(null);
     } catch (err) {
-      setErrorMsg(formatFriendlyFirestoreError(err));
+      const msg = formatFriendlyFirestoreError(err);
+      setAccountLoadError(msg);
+      setErrorMsg(msg);
     } finally {
       setAccountRefreshing(false);
     }
@@ -584,30 +668,20 @@ export default function App() {
   const handleSignIn = useCallback(async () => {
     setSigningIn(true);
     setErrorMsg(null);
+    setAccountLoadError(null);
     try {
       const result = await googleSignIn();
       setAuthUser(result.user);
       setAccessToken(result.accessToken);
-      let loadedAcct: UserAccount | null = null;
       if (result.user.emailVerified) {
         try {
-          loadedAcct = await ensureUserAccount(result.user, channelsCountRef.current);
+          const loadedAcct = await ensureUserAccount(result.user, channelsCountRef.current);
           setUserAccount(loadedAcct);
         } catch (acctErr) {
-          setErrorMsg(formatFriendlyFirestoreError(acctErr));
+          const msg = formatFriendlyFirestoreError(acctErr);
+          setAccountLoadError(msg);
+          setErrorMsg(msg);
         }
-      }
-
-      const isAcctAdmin =
-        loadedAcct?.role === 'admin' || isSuperAdminEmail(result.user.email);
-      if (
-        !loadedAcct ||
-        isAcctAdmin ||
-        (loadedAcct.status === 'active' && !isAccountExpired(loadedAcct))
-      ) {
-        void syncLiveYouTubeChannels(result.accessToken, loadedAcct, {
-          emailHint: result.user.email,
-        });
       }
     } catch (err) {
       setErrorMsg(
@@ -617,7 +691,7 @@ export default function App() {
     } finally {
       setSigningIn(false);
     }
-  }, [syncLiveYouTubeChannels]);
+  }, []);
 
   const handleReconnectYouTube = useCallback(async () => {
     setSigningIn(true);
@@ -675,10 +749,11 @@ export default function App() {
 
         const isAcctAdmin =
           loadedAcct?.role === 'admin' || isSuperAdminEmail(result.user.email);
-        const canSync =
-          !loadedAcct ||
-          isAcctAdmin ||
-          (loadedAcct.status === 'active' && !isAccountExpired(loadedAcct));
+        const canSync = Boolean(
+          loadedAcct &&
+            (isAcctAdmin ||
+              (loadedAcct.status === 'active' && !isAccountExpired(loadedAcct)))
+        );
 
         if (canSync) {
           let importFailed = false;
@@ -739,6 +814,30 @@ export default function App() {
     [handleSignIn, mergeImportedChannel, syncLiveYouTubeChannels]
   );
 
+  const handleConnectAdditionalOwnerChannel = useCallback(async () => {
+    setConnectingAdditional(true);
+    setErrorMsg(null);
+    setNeedsYouTubeReauth(false);
+    try {
+      const { accessToken: extraToken } = await connectAdditionalOwnerChannel();
+      if (!accessToken) {
+        setAccessToken(extraToken);
+      }
+      await syncLiveYouTubeChannels(extraToken, userAccountRef.current, {
+        emailHint: authUser?.email,
+        singleTokenOnly: true,
+      });
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Unable to connect additional Brand Account or owner channel.'
+      );
+    } finally {
+      setConnectingAdditional(false);
+    }
+  }, [accessToken, authUser?.email, syncLiveYouTubeChannels]);
+
   const handleRefreshSync = useCallback(async () => {
     setErrorMsg(null);
     const token = accessToken || (await trySilentYouTubeAuth(authUser?.email));
@@ -746,6 +845,7 @@ export default function App() {
       if (!accessToken) setAccessToken(token);
       await syncLiveYouTubeChannels(token, undefined, {
         emailHint: authUser?.email,
+        explicitSync: true,
       });
     } else {
       await handleReconnectYouTube();
@@ -837,7 +937,7 @@ export default function App() {
   }, [authUser?.uid, accessToken, updateWorkspace]);
 
   const checkAuthStatus = useCallback(async () => {
-    if (!isAdminUser) {
+    if (!isSuperAdmin) {
       setAppUnlocked(false);
       setAuthStatusError(null);
       setAuthChecking(false);
@@ -859,13 +959,13 @@ export default function App() {
     } finally {
       setAuthChecking(false);
     }
-  }, [isAdminUser]);
+  }, [isSuperAdmin]);
 
   useEffect(() => {
     setAppUnauthorizedHandler(() => {
       setAppUnlocked(false);
     });
-    if (isAdminUser) {
+    if (isSuperAdmin) {
       void checkAuthStatus();
     } else {
       setAppSessionToken(null);
@@ -876,15 +976,26 @@ export default function App() {
     return () => {
       setAppUnauthorizedHandler(null);
     };
-  }, [isAdminUser, checkAuthStatus]);
+  }, [isSuperAdmin, checkAuthStatus]);
 
   useEffect(() => {
-    if (authUser) {
-      void loadWorkspace();
-    } else {
+    if (!authUser || !canAccessWorkspace) {
       setLoading(false);
+      return;
     }
-  }, [authUser, accessToken, loadWorkspace]);
+    void loadWorkspace();
+    if (accessToken) {
+      void syncLiveYouTubeChannels(accessToken, userAccountRef.current, {
+        emailHint: authUser.email,
+      });
+    }
+  }, [
+    authUser,
+    accessToken,
+    canAccessWorkspace,
+    loadWorkspace,
+    syncLiveYouTubeChannels,
+  ]);
 
   useEffect(() => {
     if (appView === 'studio' && authUser && window.location.pathname === '/login') {
@@ -1166,7 +1277,7 @@ export default function App() {
     safeFetchJson(`/api/channels/${channelId}`, { method: 'DELETE' }).catch(() => {});
   };
 
-  const showAdminTabs = isAdminUser;
+  const showAdminTabs = isSuperAdmin;
 
   const navItems: {
     id: NavTab;
@@ -1228,141 +1339,145 @@ export default function App() {
           </button>
         </div>
 
-        {/* Quick Search YouTube Channel by Name */}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            setChannelSearchOpen(true);
-            setMobileMenuOpen(false);
-          }}
-          className="space-y-1.5 border-t border-slate-100 pt-4"
-        >
-          <label
-            htmlFor="sidebar-channel-search"
-            className="block px-1 text-[11px] font-semibold text-slate-500"
-          >
-            Search YouTube Channel
-          </label>
-          <div className="flex gap-1.5">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-              <input
-                id="sidebar-channel-search"
-                type="text"
-                value={sidebarSearchQuery}
-                onChange={(e) => setSidebarSearchQuery(e.target.value)}
-                placeholder="Channel name..."
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-2 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-slate-400 focus:bg-white focus:outline-none"
-              />
-            </div>
-            <button
-              type="submit"
-              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 shrink-0"
+        {canAccessWorkspace && (
+          <>
+            {/* Quick Search YouTube Channel by Name */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setChannelSearchOpen(true);
+                setMobileMenuOpen(false);
+              }}
+              className="space-y-1.5 border-t border-slate-100 pt-4"
             >
-              Find
-            </button>
-          </div>
-        </form>
+              <label
+                htmlFor="sidebar-channel-search"
+                className="block px-1 text-[11px] font-semibold text-slate-500"
+              >
+                Search YouTube Channel
+              </label>
+              <div className="flex gap-1.5">
+                <div className="relative flex-1">
+                  <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <input
+                    id="sidebar-channel-search"
+                    type="text"
+                    value={sidebarSearchQuery}
+                    onChange={(e) => setSidebarSearchQuery(e.target.value)}
+                    placeholder="Channel name..."
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-2 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-slate-400 focus:bg-white focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 shrink-0"
+                >
+                  Find
+                </button>
+              </div>
+            </form>
 
-        {/* Connected Channels List */}
-        <div className="space-y-2">
-          <div className="px-1">
-            <span className="text-[11px] font-semibold text-slate-500">
-              Your Channels ({workspace.channels.length})
-            </span>
-          </div>
-          <div className="max-h-56 space-y-1 overflow-y-auto pr-0.5">
-            {workspace.channels.length === 0 ? (
-              <p className="rounded-lg border border-dashed border-slate-200 bg-slate-50 px-2.5 py-2 text-[11px] text-slate-500">
-                No channel synced yet
-              </p>
-            ) : (
-              workspace.channels.map((ch) => {
-                const isSelected = !temporaryPreview && activeChannel?.id === ch.id;
-                const isMissing = Boolean(
-                  ch.youtubeChannelId && missingChannelIds.includes(ch.youtubeChannelId)
-                );
+            {/* Connected Channels List */}
+            <div className="space-y-2">
+              <div className="px-1">
+                <span className="text-[11px] font-semibold text-slate-500">
+                  Your Channels ({workspace.channels.length})
+                </span>
+              </div>
+              <div className="max-h-56 space-y-1 overflow-y-auto pr-0.5">
+                {workspace.channels.length === 0 ? (
+                  <p className="rounded-lg border border-dashed border-slate-200 bg-slate-50 px-2.5 py-2 text-[11px] text-slate-500">
+                    No channel synced yet
+                  </p>
+                ) : (
+                  workspace.channels.map((ch) => {
+                    const isSelected = !temporaryPreview && activeChannel?.id === ch.id;
+                    const isMissing = Boolean(
+                      ch.youtubeChannelId && missingChannelIds.includes(ch.youtubeChannelId)
+                    );
+                    return (
+                      <button
+                        key={ch.id}
+                        type="button"
+                        onClick={() => {
+                          setTemporaryPreview(null);
+                          setActiveChannelId(ch.id);
+                          setSelectedPostId('');
+                          setMobileMenuOpen(false);
+                        }}
+                        className={`flex w-full items-center gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors ${
+                          isMissing
+                            ? 'border-amber-300 bg-amber-50/70 text-amber-950'
+                            : isSelected
+                              ? 'border-blue-500 bg-blue-50/70 text-blue-950'
+                              : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
+                        }`}
+                      >
+                        <img
+                          src={ch.avatarUrl}
+                          alt={ch.name}
+                          referrerPolicy="no-referrer"
+                          className="h-6 w-6 shrink-0 rounded-full border border-slate-200 object-cover bg-slate-100"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-1">
+                            <p className="truncate text-xs font-semibold">{ch.name}</p>
+                            {isMissing && (
+                              <span className="shrink-0 rounded bg-amber-200/80 px-1 py-0.5 text-[9px] font-bold text-amber-950">
+                                Missing
+                              </span>
+                            )}
+                          </div>
+                          <p className="truncate font-mono text-[10px] text-slate-500">
+                            {ch.handle}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            {/* Primary Navigation */}
+            <nav className="space-y-1" aria-label="Workspace sections">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const isActive = activeTab === item.id;
                 return (
                   <button
-                    key={ch.id}
+                    key={item.id}
                     type="button"
                     onClick={() => {
-                      setTemporaryPreview(null);
-                      setActiveChannelId(ch.id);
-                      setSelectedPostId('');
+                      setActiveTab(item.id);
                       setMobileMenuOpen(false);
                     }}
-                    className={`flex w-full items-center gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors ${
-                      isMissing
-                        ? 'border-amber-300 bg-amber-50/70 text-amber-950'
-                        : isSelected
-                          ? 'border-blue-500 bg-blue-50/70 text-blue-950'
-                          : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
+                    className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+                      isActive
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-blue-50 hover:text-blue-950'
                     }`}
                   >
-                    <img
-                      src={ch.avatarUrl}
-                      alt={ch.name}
-                      referrerPolicy="no-referrer"
-                      className="h-6 w-6 shrink-0 rounded-full border border-slate-200 object-cover bg-slate-100"
+                    <Icon
+                      className={`h-4 w-4 shrink-0 ${
+                        isActive ? 'text-yellow-300' : 'text-slate-400'
+                      }`}
                     />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-1">
-                        <p className="truncate text-xs font-semibold">{ch.name}</p>
-                        {isMissing && (
-                          <span className="shrink-0 rounded bg-amber-200/80 px-1 py-0.5 text-[9px] font-bold text-amber-950">
-                            Missing
-                          </span>
-                        )}
-                      </div>
-                      <p className="truncate font-mono text-[10px] text-slate-500">
-                        {ch.handle}
-                      </p>
-                    </div>
+                    <span className="flex-1 text-left">{item.label}</span>
+                    {item.adminOnly && !appUnlocked && (
+                      <Lock
+                        className={`h-3 w-3 shrink-0 ${
+                          isActive ? 'text-yellow-200' : 'text-orange-500'
+                        }`}
+                        aria-label="Admin password required"
+                      />
+                    )}
                   </button>
                 );
-              })
-            )}
-          </div>
-        </div>
-
-        {/* Primary Navigation */}
-        <nav className="space-y-1" aria-label="Workspace sections">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  setActiveTab(item.id);
-                  setMobileMenuOpen(false);
-                }}
-                className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
-                  isActive
-                    ? 'bg-blue-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:bg-blue-50 hover:text-blue-950'
-                }`}
-              >
-                <Icon
-                  className={`h-4 w-4 shrink-0 ${
-                    isActive ? 'text-yellow-300' : 'text-slate-400'
-                  }`}
-                />
-                <span className="flex-1 text-left">{item.label}</span>
-                {item.adminOnly && !appUnlocked && (
-                  <Lock
-                    className={`h-3 w-3 shrink-0 ${
-                      isActive ? 'text-yellow-200' : 'text-orange-500'
-                    }`}
-                    aria-label="Admin password required"
-                  />
-                )}
-              </button>
-            );
-          })}
-        </nav>
+              })}
+            </nav>
+          </>
+        )}
       </div>
 
       {/* Bottom Authorization & App Security */}
@@ -1417,7 +1532,7 @@ export default function App() {
           </div>
         )}
 
-        {isAdminUser && appUnlocked && (
+        {isSuperAdmin && appUnlocked && (
           <div className="flex items-center gap-2 border-t border-slate-100 pt-2.5">
             <button
               type="button"
@@ -1650,55 +1765,57 @@ export default function App() {
             </nav>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0 sm:gap-2.5">
-            {accessToken && (
+          {canAccessWorkspace && (
+            <div className="flex items-center gap-1.5 shrink-0 sm:gap-2.5">
+              {accessToken && (
+                <button
+                  type="button"
+                  onClick={() => void handleRefreshSync()}
+                  disabled={syncingLive}
+                  title="Sync YouTube"
+                  aria-label="Sync YouTube"
+                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0 sm:min-h-0 sm:px-3"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${syncingLive ? 'animate-spin' : ''}`}
+                  />
+                  <span className="hidden md:inline">
+                    {syncingLive ? 'Fetching...' : 'Sync YouTube'}
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => void handleRefreshSync()}
-                disabled={syncingLive}
-                title="Sync YouTube"
-                aria-label="Sync YouTube"
-                className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0 sm:min-h-0 sm:px-3"
+                onClick={() => setChannelSearchOpen(true)}
+                title="Find Channel"
+                aria-label="Find Channel"
+                className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0 sm:min-h-0 sm:px-3.5"
               >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${syncingLive ? 'animate-spin' : ''}`}
-                />
-                <span className="hidden md:inline">
-                  {syncingLive ? 'Fetching...' : 'Sync YouTube'}
-                </span>
+                <Search className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">Find Channel</span>
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setChannelSearchOpen(true)}
-              title="Find Channel"
-              aria-label="Find Channel"
-              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0 sm:min-h-0 sm:px-3.5"
-            >
-              <Search className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">Find Channel</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleCreatePost('short')}
-              disabled={!activeChannel}
-              className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0 sm:min-h-0 sm:gap-1.5 sm:px-3"
-            >
-              <Plus className="h-3.5 w-3.5 text-red-600" />
-              <span className="sm:hidden">Short</span>
-              <span className="hidden sm:inline">New Short (9:16)</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleCreatePost('long_form')}
-              disabled={!activeChannel}
-              className="inline-flex min-h-[40px] items-center gap-1 rounded-lg bg-red-600 px-2.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-red-700 disabled:opacity-50 whitespace-nowrap shrink-0 sm:min-h-0 sm:gap-1.5 sm:px-3.5"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span className="sm:hidden">16:9</span>
-              <span className="hidden sm:inline">New 16:9 Video</span>
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={() => handleCreatePost('short')}
+                disabled={!activeChannel}
+                className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0 sm:min-h-0 sm:gap-1.5 sm:px-3"
+              >
+                <Plus className="h-3.5 w-3.5 text-red-600" />
+                <span className="sm:hidden">Short</span>
+                <span className="hidden sm:inline">New Short (9:16)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleCreatePost('long_form')}
+                disabled={!activeChannel}
+                className="inline-flex min-h-[40px] items-center gap-1 rounded-lg bg-red-600 px-2.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-red-700 disabled:opacity-50 whitespace-nowrap shrink-0 sm:min-h-0 sm:gap-1.5 sm:px-3.5"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span className="sm:hidden">16:9</span>
+                <span className="hidden sm:inline">New 16:9 Video</span>
+              </button>
+            </div>
+          )}
         </header>
 
         <main className="mx-auto w-full max-w-[1360px] flex-1 p-4 sm:p-6">
@@ -1759,10 +1876,40 @@ export default function App() {
             </div>
           )}
 
-          {loading ? (
+          {loading || accountResolving ? (
             <div className="space-y-6">
               <div className="h-44 animate-pulse rounded-xl border border-slate-200 bg-white" />
               <div className="h-72 animate-pulse rounded-xl border border-slate-200 bg-white" />
+            </div>
+          ) : accountLoadError && !userAccount && !isAdminUser ? (
+            <div className="mx-auto max-w-lg py-12">
+              <div className="space-y-4 rounded-2xl border border-amber-200 bg-white p-7 text-center shadow-sm">
+                <AlertCircle className="mx-auto h-8 w-8 text-orange-600" />
+                <h2 className="font-display text-lg font-extrabold text-blue-950">
+                  Unable to verify account status
+                </h2>
+                <p className="text-xs leading-relaxed text-slate-600">
+                  {accountLoadError}
+                </p>
+                <div className="flex flex-col gap-2 sm:flex-row sm:justify-center">
+                  <button
+                    type="button"
+                    disabled={accountRefreshing}
+                    onClick={() => void handleRefreshAccount()}
+                    className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-60"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${accountRefreshing ? 'animate-spin' : ''}`} />
+                    <span>{accountRefreshing ? 'Checking...' : 'Retry Verification'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleSignOut()}
+                    className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <span>Sign Out</span>
+                  </button>
+                </div>
+              </div>
             </div>
           ) : accountBlockReason && userAccount ? (
             <AccountAccessGate
@@ -1777,7 +1924,7 @@ export default function App() {
               <AdminUsersView
                 authUser={authUser}
                 currentAccount={userAccount}
-                isAdmin={isAdminUser}
+                isAdmin={isSuperAdmin}
                 signingIn={signingIn}
                 onSignIn={handleSignIn}
               />
@@ -1811,10 +1958,11 @@ export default function App() {
               channels={workspace.channels}
               activeChannelId={activeChannelId}
               syncingLive={syncingLive}
+              connectingAdditional={connectingAdditional}
               missingChannelIds={missingChannelIds}
               onRemoveChannel={(channelId) => void handleDeleteChannel(channelId)}
               hasChannelLiveToken={(ch) =>
-                Boolean(getAccessTokenForChannel(ch.youtubeChannelId) || accessToken)
+                hasDirectChannelToken(ch.youtubeChannelId)
               }
               onSelectChannel={(channelId) => {
                 setTemporaryPreview(null);
@@ -1822,6 +1970,7 @@ export default function App() {
                 setSelectedPostId('');
                 setActiveTab('overview');
               }}
+              onConnectAdditionalOwner={() => void handleConnectAdditionalOwnerChannel()}
               onRefreshSync={() =>
                 void handleRefreshSync().catch((e) =>
                   setErrorMsg(e instanceof Error ? e.message : 'Failed to sync channels.')
@@ -1835,16 +1984,18 @@ export default function App() {
                   channels={workspace.channels}
                   activeChannelId={activeChannel.id}
                   syncingLive={syncingLive}
+                  connectingAdditional={connectingAdditional}
                   missingChannelIds={missingChannelIds}
                   onRemoveChannel={(channelId) => void handleDeleteChannel(channelId)}
                   hasChannelLiveToken={(ch) =>
-                    Boolean(getAccessTokenForChannel(ch.youtubeChannelId) || accessToken)
+                    hasDirectChannelToken(ch.youtubeChannelId)
                   }
                   onSelectChannel={(channelId) => {
                     setTemporaryPreview(null);
                     setActiveChannelId(channelId);
                     setSelectedPostId('');
                   }}
+                  onConnectAdditionalOwner={() => void handleConnectAdditionalOwnerChannel()}
                   onRefreshSync={() =>
                     void handleRefreshSync().catch((e) =>
                       setErrorMsg(e instanceof Error ? e.message : 'Failed to sync channels.')

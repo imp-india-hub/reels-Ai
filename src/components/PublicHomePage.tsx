@@ -320,8 +320,8 @@ const FAQS = [
     a: 'Yes. Open Channel Settings to fetch live metadata, run an AI SEO audit on your About bio, 500-char channel keywords, default language, and country, then apply and push updates straight to YouTube.',
   },
   {
-    q: 'Is my channel safe—and can editors work without my password?',
-    a: 'Yes. Invite editors or agencies as Manager or Editor in YouTube Studio Permissions or Brand Accounts so each person signs in via their own Google OAuth login. Tokens remain strictly in browser memory.',
+    q: 'Is my channel safe—and can agencies work without my password?',
+    a: 'Yes. Invite agencies or team members as Owner on your Google Brand Account (myaccount.google.com/brandaccounts) so they sign in with their own Google OAuth login—never your password. Access can be revoked anytime and tokens stay strictly in browser memory.',
   },
   {
     q: 'Can I manage both Shorts (9:16) and long-form (16:9) channels?',
@@ -1492,7 +1492,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({
                   <span>Agency &amp; OAuth Verification Note — Team Access Without Sharing Passwords</span>
                 </div>
                 <p className="text-xs leading-relaxed text-slate-600 sm:text-sm">
-                  Channel owners keep full account control: invite editors, managers, or agencies as <span className="font-semibold text-blue-950">Manager</span> or <span className="font-semibold text-blue-950">Editor</span> inside YouTube Studio Permissions or Google Brand Accounts. Each team member signs in with their own Google OAuth account—never your Google password or 2FA codes—and access can be revoked anytime in YouTube Studio or Google Security settings.
+                  Channel owners keep full account control: invite partners or agencies as <span className="font-semibold text-blue-950">Owner</span> on your <span className="font-semibold text-blue-950">Google Brand Account</span> (<span className="font-mono text-[11px]">myaccount.google.com/brandaccounts</span>). Each partner signs in with their own Google OAuth account—never your Google password or 2FA codes—and access can be revoked anytime in Google Brand Accounts or Security settings.
                 </p>
               </div>
               <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 text-xs font-medium text-blue-800">

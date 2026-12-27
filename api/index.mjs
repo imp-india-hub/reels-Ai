@@ -34,7 +34,7 @@ var cachedGoogleCerts = null;
 var cachedGoogleCertsExpiresAt = 0;
 var lastForcedCertRefreshAt = 0;
 var accountAccessCache = /* @__PURE__ */ new Map();
-var ACCOUNT_ACCESS_CACHE_TTL_MS = 15e3;
+var ACCOUNT_ACCESS_CACHE_TTL_MS = 5e3;
 var adminLoginRateMap = /* @__PURE__ */ new Map();
 var ADMIN_LOGIN_WINDOW_MS = 15 * 60 * 1e3;
 var ADMIN_LOGIN_MAX_ATTEMPTS = 10;
@@ -175,13 +175,13 @@ async function verifyFirebaseIdToken(req) {
     idToken
   };
 }
-async function resolveAccountAccess(user) {
+async function resolveAccountAccess(user, options) {
   if (user.emailVerified && user.email === SUPER_ADMIN_EMAIL) {
     return { isAdmin: true, isActive: true, cachedAt: Date.now() };
   }
   const now = Date.now();
-  const cached = accountAccessCache.get(user.uid);
-  if (cached && now - cached.cachedAt < ACCOUNT_ACCESS_CACHE_TTL_MS) {
+  const cached = !options?.bypassCache ? accountAccessCache.get(user.uid) : void 0;
+  if (cached && cached.isActive && now - cached.cachedAt < ACCOUNT_ACCESS_CACHE_TTL_MS) {
     return cached;
   }
   const baseUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
@@ -191,6 +191,7 @@ async function resolveAccountAccess(user) {
   let result = {
     isAdmin: false,
     isActive: false,
+    status: "pending",
     reason: "Your account is awaiting admin approval.",
     cachedAt: now
   };
@@ -250,7 +251,11 @@ async function resolveAccountAccess(user) {
       cachedAt: now
     };
   }
-  accountAccessCache.set(user.uid, result);
+  if (result.isActive) {
+    accountAccessCache.set(user.uid, result);
+  } else {
+    accountAccessCache.delete(user.uid);
+  }
   if (accountAccessCache.size > 500) {
     for (const [k, val] of accountAccessCache.entries()) {
       if (now - val.cachedAt >= ACCOUNT_ACCESS_CACHE_TTL_MS) {
@@ -840,25 +845,56 @@ function getAiClient() {
 }
 function isTransientGeminiError(err) {
   const msg = err instanceof Error ? err.message : String(err);
-  return msg.includes("503") || msg.includes("UNAVAILABLE") || msg.includes("high demand") || msg.includes("overloaded") || msg.includes("429") || msg.includes("RESOURCE_EXHAUSTED");
+  return msg.includes("503") || msg.includes("UNAVAILABLE") || msg.includes("high demand") || msg.includes("overloaded") || msg.includes("429") || msg.includes("RESOURCE_EXHAUSTED") || msg.includes("GEMINI_TIMEOUT") || msg.includes("DEADLINE_EXCEEDED") || msg.includes("504");
 }
-async function generateContentWithFallback(ai, params) {
-  const attempts = [
+async function withTimeout(promise, ms, label) {
+  let timer;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`GEMINI_TIMEOUT:${label}`)), ms);
+  });
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+    promise.catch(() => {
+    });
+  }
+}
+async function generateContentWithFallback(ai, params, options) {
+  const perAttemptTimeoutMs = options?.perAttemptTimeoutMs ?? 12e3;
+  const maxTotalMs = options?.maxTotalMs ?? 45e3;
+  const startedAt = Date.now();
+  const attempts = options?.fastFallback ? [
+    { model: "gemini-3.5-flash-lite", delayMs: 0 },
+    { model: "gemini-helium", delayMs: 150 },
+    { model: "gemini-4-hydrogen", delayMs: 150 }
+  ] : [
     { model: "gemini-4-hydrogen", delayMs: 0 },
-    { model: "gemini-4-hydrogen", delayMs: 600 },
-    { model: "gemini-helium", delayMs: 300 },
-    { model: "gemini-3.5-flash-lite", delayMs: 300 }
+    { model: "gemini-helium", delayMs: 250 },
+    { model: "gemini-3.5-flash-lite", delayMs: 250 }
   ];
   let lastErr;
   for (const attempt of attempts) {
+    const remainingMs = maxTotalMs - (Date.now() - startedAt);
+    if (remainingMs <= 1500) {
+      break;
+    }
     if (attempt.delayMs > 0) {
       await new Promise((resolve) => setTimeout(resolve, attempt.delayMs));
     }
     try {
-      return await ai.models.generateContent({
-        ...params,
-        model: attempt.model
-      });
+      const attemptMs = Math.max(
+        2e3,
+        Math.min(perAttemptTimeoutMs, maxTotalMs - (Date.now() - startedAt))
+      );
+      return await withTimeout(
+        ai.models.generateContent({
+          ...params,
+          model: attempt.model
+        }),
+        attemptMs,
+        attempt.model
+      );
     } catch (err) {
       lastErr = err;
       if (!isTransientGeminiError(err)) {
@@ -866,7 +902,7 @@ async function generateContentWithFallback(ai, params) {
       }
     }
   }
-  throw lastErr;
+  throw lastErr || new Error("AI request timed out. Please try again.");
 }
 function sanitizeOwnedWorkspace(data) {
   const rawChannels = Array.isArray(data?.channels) ? data.channels : [];
@@ -947,6 +983,12 @@ function formatGeminiError(err) {
       message: "The AI service is temporarily busy due to high demand. Please wait a few seconds and try again."
     };
   }
+  if (msg.includes("GEMINI_TIMEOUT") || msg.includes("DEADLINE_EXCEEDED")) {
+    return {
+      status: 504,
+      message: "The SEO audit took longer than expected and timed out. Please try again in a few seconds."
+    };
+  }
   return { status: 500, message: msg || "Unexpected AI service error" };
 }
 function createApiApp() {
@@ -958,11 +1000,11 @@ function createApiApp() {
       res.status(401).json({ error: "Please sign in with your verified Google account." });
       return null;
     }
-    const access = await resolveAccountAccess(user);
-    if (!access.isAdmin) {
-      res.status(403).json({ error: "Admin access required." });
+    if (!user.emailVerified || user.email.toLowerCase() !== SUPER_ADMIN_EMAIL) {
+      res.status(403).json({ error: "Super Admin access required." });
       return null;
     }
+    const access = await resolveAccountAccess(user);
     req.firebaseUser = user;
     req.accountAccess = access;
     return user;
@@ -1116,7 +1158,7 @@ function createApiApp() {
         res.status(401).json({ error: "Authentication required." });
         return;
       }
-      const access = await resolveAccountAccess(user);
+      const access = await resolveAccountAccess(user, { bypassCache: true });
       if (access.isAdmin || access.isActive || access.status !== "pending") {
         res.json({ ok: true, sent: false, skipped: "not_pending" });
         return;
@@ -1182,8 +1224,8 @@ function createApiApp() {
     next();
   });
   app2.get("/api/contact", (req, res) => {
-    if (!req.accountAccess?.isAdmin) {
-      res.status(403).json({ error: "Admin access required." });
+    if (!req.firebaseUser?.emailVerified || req.firebaseUser.email.toLowerCase() !== SUPER_ADMIN_EMAIL) {
+      res.status(403).json({ error: "Super Admin access required." });
       return;
     }
     if (!verifySessionToken(extractAppSessionToken(req))) {
@@ -1875,7 +1917,10 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
       }
     }
     if (seen.size === 0) {
-      add(getYouTubeToken(req));
+      const fallback = getYouTubeToken(req);
+      if (fallback && !(fallback.startsWith("eyJ") && fallback.split(".").length === 3)) {
+        add(fallback);
+      }
     }
     return [...seen];
   }
@@ -2169,7 +2214,7 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
       };
       await Promise.all(
         tokens.map(async (tok, tokenIdx) => {
-          const [mineRes, managedRes] = await Promise.all([
+          const [initialMineRes, managedRes] = await Promise.all([
             fetchYouTubeChannelPages(
               "https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics,brandingSettings&mine=true&maxResults=50",
               tok,
@@ -2183,11 +2228,28 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
               3
             )
           ]);
+          let mineRes = initialMineRes;
+          if (!mineRes.ok && (mineRes.status === 400 || mineRes.status === 403) && !isApiDisabled403(mineRes.errorMessage) && !/insufficient|scope|ACCESS_TOKEN_SCOPE_INSUFFICIENT/i.test(
+            mineRes.errorMessage || ""
+          )) {
+            const fallbackMineRes = await fetchYouTubeChannelPages(
+              "https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&mine=true&maxResults=50",
+              tok,
+              9e3,
+              3
+            );
+            if (fallbackMineRes.ok) {
+              mineRes = fallbackMineRes;
+            }
+          }
           if (mineRes.ok) {
             sawSuccess = true;
             addChannelItems(mineRes.items, tokenIdx === 0 ? "self" : "managed");
           } else {
             if (mineRes.status === 403) saw403 = true;
+            console.warn(
+              `[youtube/my-channels] mine=true failed (${mineRes.status}): ${mineRes.errorMessage || "unknown"}`
+            );
             upstreamErrors.push({
               status: mineRes.status,
               message: mineRes.errorMessage || "Failed to load your YouTube channels."
@@ -2201,16 +2263,23 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
       );
       if (!sawSuccess) {
         const firstErr = upstreamErrors[0];
-        if (saw403 && isApiDisabled403(firstErr?.message)) {
+        const firstMsg = firstErr?.message || "Failed to load your YouTube channels.";
+        if (saw403 && isApiDisabled403(firstMsg)) {
           res.json({
             channels: [],
-            apiNotice: "YouTube Data API v3 is not enabled yet on Google Cloud project 959233333082, so private account channel listing is blocked. Temporary channel search still works above, or enable YouTube Data API v3 in Google Cloud Console for owned channel sync.",
+            apiNotice: "YouTube Data API v3 is not enabled yet on Google Cloud project 959233333082, so private account channel listing is blocked. Enable YouTube Data API v3 in Google Cloud Console for owned channel sync.",
             enableApiUrl: ENABLE_YT_API_URL
           });
           return;
         }
+        const isInsufficientScope = /insufficient|scope|ACCESS_TOKEN_SCOPE_INSUFFICIENT/i.test(
+          firstMsg
+        );
+        const isAuthExpired = firstErr?.status === 401;
         res.status(firstErr?.status || 500).json({
-          error: firstErr?.message || "Failed to load your YouTube channels."
+          error: isInsufficientScope ? 'Your Google login is missing YouTube access permissions. Click "Reconnect Google" and make sure all YouTube permission boxes are checked.' : isAuthExpired ? 'Your Google YouTube session expired. Click "Reconnect Google" to refresh access.' : firstMsg,
+          authExpired: isAuthExpired,
+          insufficientScope: isInsufficientScope
         });
         return;
       }
@@ -3429,52 +3498,56 @@ Rules:
 - score MUST be an integer from 0 to 100 based strictly on real completeness and SEO strength.
 - Provide 4 to 6 concrete audit checks covering description SEO, keywords, language/country targeting, banner/trailer branding, and upload positioning.
 - Provide 3 short reminders for manual YouTube Studio updates (things the API cannot modify like banner image, @handle/links, and channel trailer).`;
-      const response = await generateContentWithFallback(ai, {
-        contents: prompt,
-        config: {
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              score: { type: Type.INTEGER },
-              summary: { type: Type.STRING },
-              checks: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    label: { type: Type.STRING },
-                    status: { type: Type.STRING },
-                    detail: { type: Type.STRING },
-                    fix: { type: Type.STRING }
-                  },
-                  required: ["label", "status", "detail", "fix"]
+      const response = await generateContentWithFallback(
+        ai,
+        {
+          contents: prompt,
+          config: {
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                score: { type: Type.INTEGER },
+                summary: { type: Type.STRING },
+                checks: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      label: { type: Type.STRING },
+                      status: { type: Type.STRING },
+                      detail: { type: Type.STRING },
+                      fix: { type: Type.STRING }
+                    },
+                    required: ["label", "status", "detail", "fix"]
+                  }
+                },
+                suggestedDescription: { type: Type.STRING },
+                suggestedKeywords: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING }
+                },
+                suggestedDefaultLanguage: { type: Type.STRING },
+                suggestedCountry: { type: Type.STRING },
+                manualStudioReminders: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING }
                 }
               },
-              suggestedDescription: { type: Type.STRING },
-              suggestedKeywords: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING }
-              },
-              suggestedDefaultLanguage: { type: Type.STRING },
-              suggestedCountry: { type: Type.STRING },
-              manualStudioReminders: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING }
-              }
-            },
-            required: [
-              "score",
-              "summary",
-              "checks",
-              "suggestedDescription",
-              "suggestedKeywords",
-              "suggestedDefaultLanguage",
-              "manualStudioReminders"
-            ]
+              required: [
+                "score",
+                "summary",
+                "checks",
+                "suggestedDescription",
+                "suggestedKeywords",
+                "suggestedDefaultLanguage",
+                "manualStudioReminders"
+              ]
+            }
           }
-        }
-      });
+        },
+        { fastFallback: true, perAttemptTimeoutMs: 7500, maxTotalMs: 24e3 }
+      );
       const rawText = response.text || "{}";
       const parsed = JSON.parse(rawText);
       const safeDesc = String(parsed.suggestedDescription || "").replace(/[<>]/g, "").trim().slice(0, 1e3);

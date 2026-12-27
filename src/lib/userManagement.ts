@@ -467,7 +467,7 @@ async function ensureUserAccountInternal(
   try {
     const settingsSnap = await getDoc(doc(db, 'settings', 'platform'));
     if (settingsSnap.exists()) {
-      requireApproval = settingsSnap.data()?.requireApproval === true;
+      requireApproval = settingsSnap.data()?.requireApproval !== false;
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, 'settings/platform');

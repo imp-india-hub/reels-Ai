@@ -180,9 +180,14 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
     return { total: users.length, active, pending, suspended, expired, pendingInvites };
   }, [users, invites]);
 
+  const pendingUsers = useMemo(
+    () => users.filter((u) => !isSuperAdminEmail(u.email) && u.status === 'pending'),
+    [users]
+  );
+
   const filteredUsers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return users.filter((u) => {
+    const list = users.filter((u) => {
       const eff = getEffectiveStatus(u);
       if (statusFilter !== 'all' && eff !== statusFilter) return false;
       if (planFilter !== 'all' && u.plan !== planFilter) return false;
@@ -192,6 +197,11 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
         u.email.toLowerCase().includes(q) ||
         u.notes.toLowerCase().includes(q)
       );
+    });
+    return [...list].sort((a, b) => {
+      const aPending = a.status === 'pending' ? 0 : 1;
+      const bPending = b.status === 'pending' ? 0 : 1;
+      return aPending - bPending;
     });
   }, [users, searchQuery, statusFilter, planFilter]);
 
@@ -598,11 +608,16 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
           </p>
         </div>
 
-        <div
-          className={`rounded-2xl border p-4 sm:p-5 ${
+        <button
+          type="button"
+          onClick={() => {
+            setSubTab('users');
+            setStatusFilter((prev) => (prev === 'pending' ? 'all' : 'pending'));
+          }}
+          className={`rounded-2xl border p-4 text-left transition-colors sm:p-5 ${
             stats.pending > 0
-              ? 'border-amber-300 bg-amber-50/80'
-              : 'border-blue-100 bg-white'
+              ? 'border-amber-300 bg-amber-50/80 hover:border-orange-400'
+              : 'border-blue-100 bg-white hover:border-blue-200'
           }`}
         >
           <p className="text-[11px] font-bold tracking-wide text-orange-600 uppercase">
@@ -612,9 +627,11 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
             {stats.pending}
           </p>
           <p className="mt-1 text-xs text-slate-600">
-            {stats.suspended} paused · {stats.expired} expired
+            {stats.pending > 0
+              ? 'Click to filter waiting signups'
+              : `${stats.suspended} paused · ${stats.expired} expired`}
           </p>
-        </div>
+        </button>
 
         <div className="rounded-2xl border border-blue-100 bg-white p-4 sm:p-5">
           <p className="text-[11px] font-bold tracking-wide text-slate-500 uppercase">
@@ -628,6 +645,80 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
           </p>
         </div>
       </div>
+
+      {/* Pending Approval Action Queue */}
+      {pendingUsers.length > 0 && (
+        <div className="space-y-3 rounded-2xl border border-amber-300 bg-amber-50/70 p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Clock className="h-4 w-4 text-orange-600" />
+              <h2 className="font-display text-sm font-extrabold text-blue-950">
+                New User Approval Requests ({pendingUsers.length})
+              </h2>
+            </div>
+            <span className="text-[11px] font-medium text-amber-900">
+              New signups stay locked until you approve them
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+            {pendingUsers.map((u) => {
+              const isBusy = busyUid === u.uid;
+              return (
+                <div
+                  key={u.uid}
+                  className="flex flex-col justify-between gap-3 rounded-xl border border-amber-200 bg-white p-3.5 sm:flex-row sm:items-center"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-bold text-blue-950">
+                      {u.displayName || 'New Creator'}
+                    </p>
+                    <p className="truncate font-mono text-[11px] text-slate-600">
+                      {u.email}
+                    </p>
+                    <p className="mt-0.5 text-[10px] text-slate-400">
+                      Requested {formatShortDate(u.createdAt)}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleQuickStatusToggle(u, 'active')}
+                      className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-blue-700 disabled:opacity-50"
+                    >
+                      <UserCheck className="h-3 w-3" />
+                      <span>{isBusy ? 'Approving...' : 'Approve'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => {
+                        openEditModal(u);
+                        setEditStatus('active');
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-blue-900 hover:bg-blue-50"
+                    >
+                      <Pencil className="h-3 w-3" />
+                      <span>Plan &amp; Approve</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => setConfirmDeleteUser(u)}
+                      aria-label={`Reject ${u.email}`}
+                      title="Reject / Remove request"
+                      className="inline-flex items-center justify-center rounded-lg border border-orange-200 bg-white p-1.5 text-orange-600 hover:bg-orange-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Collapsible Platform Rules Panel */}
       {settingsOpen && (

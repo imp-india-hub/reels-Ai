@@ -105,6 +105,14 @@ export function getAccessTokenForChannel(
   return cachedAccessToken || getAllAccessTokens()[0] || null;
 }
 
+export function hasDirectChannelToken(
+  youtubeChannelId?: string | null
+): boolean {
+  if (!youtubeChannelId) return Boolean(cachedAccessToken);
+  if (channelTokenMap.has(youtubeChannelId.trim())) return true;
+  return channelTokenMap.size === 0 && Boolean(cachedAccessToken);
+}
+
 export const initAuth = (
   onAuthSuccess?: (user: User, token: string) => void,
   onAuthFailure?: (user: User | null) => void
@@ -220,6 +228,103 @@ function loadGoogleIdentityServices(): Promise<void> {
   });
   return gisLoadPromise;
 }
+
+/**
+ * Authorizes an additional YouTube channel owned directly or via Google Brand Account
+ * Owner permissions. Uses pure YouTube scopes (no openid) so Google shows the Brand
+ * Account selector after picking the Google account, without signing out of Firebase.
+ */
+export const connectAdditionalOwnerChannel = async (): Promise<{
+  accessToken: string;
+}> => {
+  const clientId = (firebaseConfig as { oAuthClientId?: string }).oAuthClientId;
+  if (!clientId) {
+    throw new Error('OAuth Client ID is missing in Firebase configuration.');
+  }
+  await loadGoogleIdentityServices();
+  const oauth2 = window.google?.accounts?.oauth2;
+  if (!oauth2?.initTokenClient) {
+    throw new Error('Google OAuth token client unavailable.');
+  }
+
+  try {
+    const token = await new Promise<string>((resolve, reject) => {
+      let settled = false;
+      const finish = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        fn();
+      };
+
+      const client = oauth2.initTokenClient({
+        client_id: clientId,
+        scope: SCOPES.join(' '),
+        prompt: 'select_account consent',
+        include_granted_scopes: false,
+        callback: (resp) => {
+          if (resp.error || !resp.access_token) {
+            const code = resp.error || 'access_denied';
+            const err = new Error(
+              resp.error_description || `Google OAuth failed (${code}).`
+            ) as Error & { gisCode?: string };
+            err.gisCode = code;
+            finish(() => reject(err));
+            return;
+          }
+          finish(() => resolve(resp.access_token as string));
+        },
+        error_callback: (err) => {
+          const wrapped = new Error(
+            err?.message || 'Google channel selector was closed or blocked.'
+          ) as Error & { gisType?: string };
+          wrapped.gisType = err?.type;
+          finish(() => reject(wrapped));
+        },
+      });
+
+      client.requestAccessToken({ prompt: 'select_account consent' });
+    });
+
+    registerToken(token);
+    if (!cachedAccessToken) cachedAccessToken = token;
+    return { accessToken: token };
+  } catch (gisErr) {
+    const gisType =
+      typeof gisErr === 'object' && gisErr !== null && 'gisType' in gisErr
+        ? String((gisErr as { gisType?: unknown }).gisType || '')
+        : '';
+    const gisCode =
+      typeof gisErr === 'object' && gisErr !== null && 'gisCode' in gisErr
+        ? String((gisErr as { gisCode?: unknown }).gisCode || '')
+        : '';
+    const rawMsg = gisErr instanceof Error ? gisErr.message : String(gisErr || '');
+    const origin =
+      typeof window !== 'undefined' ? window.location.origin : 'this domain';
+
+    if (gisType === 'popup_closed' || gisCode === 'access_denied') {
+      throw new Error(
+        'Google channel selector was closed or cancelled before granting access.'
+      );
+    }
+    if (gisType === 'popup_failed_to_open') {
+      throw new Error(
+        'Popup was blocked by your browser or embedded preview. Open TubeWave Studio in a new tab or allow popups for this site and try again.'
+      );
+    }
+    if (
+      /origin|redirect|idpiframe|unauthorized|invalid_client|400/i.test(
+        `${gisType} ${gisCode} ${rawMsg}`
+      )
+    ) {
+      throw new Error(
+        `Google account selector requires "${origin}" under Authorized JavaScript origins on OAuth Client 959233333082-06d6d5uq2qe3n8hq24uu1t3bus6f5raa in Google Cloud Console.`
+      );
+    }
+    throw new Error(
+      rawMsg || 'Unable to connect additional owner channel via Google.'
+    );
+  }
+};
 
 
 

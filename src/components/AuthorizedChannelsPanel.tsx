@@ -1,7 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  ExternalLink,
+  HelpCircle,
+  Plus,
   RefreshCw,
   Trash2,
 } from 'lucide-react';
@@ -11,10 +14,12 @@ interface AuthorizedChannelsPanelProps {
   channels: YouTubeChannel[];
   activeChannelId: string;
   syncingLive: boolean;
+  connectingAdditional?: boolean;
   missingChannelIds?: string[];
   hasChannelLiveToken: (channel: YouTubeChannel) => boolean;
   onSelectChannel: (channelId: string) => void;
   onRefreshSync?: () => void;
+  onConnectAdditionalOwner?: () => void;
   onRemoveChannel?: (channelId: string) => void;
 }
 
@@ -22,12 +27,15 @@ export const AuthorizedChannelsPanel: React.FC<AuthorizedChannelsPanelProps> = (
   channels,
   activeChannelId,
   syncingLive,
+  connectingAdditional = false,
   missingChannelIds = [],
   hasChannelLiveToken,
   onSelectChannel,
   onRefreshSync,
+  onConnectAdditionalOwner,
   onRemoveChannel,
 }) => {
+  const [showAgencyGuide, setShowAgencyGuide] = useState(false);
   const missingSet = new Set(missingChannelIds);
   const missingChannelsCount = channels.filter(
     (c) => Boolean(c.youtubeChannelId && missingSet.has(c.youtubeChannelId))
@@ -44,22 +52,96 @@ export const AuthorizedChannelsPanel: React.FC<AuthorizedChannelsPanelProps> = (
             Connected Channels ({channels.length})
           </h2>
           <p className="mt-0.5 text-xs text-slate-500">
-            YouTube channels owned by your signed-in Google account.
+            Channels owned by your Google account or Brand Accounts where you are invited as{' '}
+            <span className="font-semibold text-slate-700">Owner</span>.
           </p>
         </div>
 
-        {onRefreshSync && (
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
           <button
             type="button"
-            onClick={onRefreshSync}
-            disabled={syncingLive}
-            className="inline-flex items-center gap-1.5 self-start sm:self-auto rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+            onClick={() => setShowAgencyGuide((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 whitespace-nowrap"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${syncingLive ? 'animate-spin' : ''}`} />
-            <span>{syncingLive ? 'Syncing...' : 'Sync'}</span>
+            <HelpCircle className="h-3.5 w-3.5 text-blue-600" />
+            <span>Agency / Client Guide</span>
           </button>
-        )}
+
+          {onConnectAdditionalOwner && (
+            <button
+              type="button"
+              onClick={onConnectAdditionalOwner}
+              disabled={connectingAdditional || syncingLive}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50 whitespace-nowrap"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>
+                {connectingAdditional
+                  ? 'Connecting...'
+                  : 'Connect Owner / Brand Channel'}
+              </span>
+            </button>
+          )}
+
+          {onRefreshSync && (
+            <button
+              type="button"
+              onClick={onRefreshSync}
+              disabled={syncingLive || connectingAdditional}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${syncingLive ? 'animate-spin' : ''}`}
+              />
+              <span>{syncingLive ? 'Syncing...' : 'Sync'}</span>
+            </button>
+          )}
+        </div>
       </div>
+
+      {(showAgencyGuide || channels.length === 0) && (
+        <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-4 text-xs text-slate-700 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="font-bold text-blue-950">
+              How Clients &amp; Agencies Connect (Brand Account Owner Invite — No Password Sharing)
+            </p>
+            <a
+              href="https://myaccount.google.com/brandaccounts"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 font-semibold text-blue-700 hover:underline"
+            >
+              <span>Open Google Brand Accounts</span>
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          </div>
+          <ol className="list-decimal space-y-1 pl-4 text-xs leading-relaxed text-slate-700">
+            <li>
+              On their own device, the client opens{' '}
+              <span className="font-mono text-[11px] font-semibold text-slate-900">
+                myaccount.google.com/brandaccounts
+              </span>
+              , selects their channel&apos;s Brand Account, and clicks{' '}
+              <span className="font-semibold text-slate-900">Manage permissions</span>.
+            </li>
+            <li>
+              The client invites the agency&apos;s Google email with role{' '}
+              <span className="font-semibold text-blue-950">Owner</span>{' '}
+              <span className="text-slate-500">
+                (note: YouTube Studio → Settings → Permissions &ldquo;Manager&rdquo; is blocked by Google for third-party apps)
+              </span>
+              .
+            </li>
+            <li>
+              After accepting the email invite, the agency clicks{' '}
+              <span className="font-semibold text-blue-950">
+                Connect Owner / Brand Channel
+              </span>{' '}
+              above and picks that Brand Account inside Google&apos;s selector.
+            </li>
+          </ol>
+        </div>
+      )}
 
       {missingChannelsCount > 0 && (
         <div
@@ -77,19 +159,20 @@ export const AuthorizedChannelsPanel: React.FC<AuthorizedChannelsPanelProps> = (
       )}
 
       {channels.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/70 px-4 py-5 text-center text-xs text-slate-500">
-          No owned YouTube channel synced yet.{' '}
-          {onRefreshSync && (
+        <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/70 px-4 py-5 text-center text-xs text-slate-600">
+          No personal YouTube channel on this Google email yet—and that&apos;s completely fine.{' '}
+          {onConnectAdditionalOwner && (
             <>
               Click{' '}
               <button
                 type="button"
-                onClick={onRefreshSync}
+                onClick={onConnectAdditionalOwner}
                 className="font-semibold text-blue-700 underline underline-offset-2"
               >
-                Sync
+                Connect Owner / Brand Channel
               </button>{' '}
-              to load the YouTube channel owned by this Google account.
+              to connect a Brand Account where you are invited as Owner, or use{' '}
+              <span className="font-semibold text-slate-800">Find Channel</span> to preview any channel.
             </>
           )}
         </div>
