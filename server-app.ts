@@ -3231,7 +3231,7 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
     });
     if (!feedRes.ok) return [];
     const xml = await feedRes.text();
-    const entries = [...xml.matchAll(/<entry>([\s\S]*?)<\/entry>/g)].slice(0, 8);
+    const entries = [...xml.matchAll(/<entry>([\s\S]*?)<\/entry>/g)];
     return entries
       .map((match) => {
         const body = match[1];
@@ -3615,6 +3615,7 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
       channel: incoming,
       importVideos = true,
       ownershipType,
+      maxVideos,
     } = req.body as {
       channel: {
         youtubeChannelId: string;
@@ -3627,7 +3628,13 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
       };
       importVideos?: boolean;
       ownershipType?: 'self' | 'managed';
+      maxVideos?: number;
     };
+
+    const targetMaxVideos = Math.min(
+      300,
+      Math.max(12, Number.isFinite(Number(maxVideos)) ? Number(maxVideos) : 50)
+    );
 
     if (!incoming?.youtubeChannelId || !incoming?.name) {
       res.status(400).json({ error: 'Valid YouTube channel metadata is required.' });
@@ -3749,6 +3756,7 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
     }
 
     const importedPosts: VideoPost[] = [];
+    const newlyCreatedPosts: VideoPost[] = [];
 
     const syncImportedPostRecord = (newVidPost: VideoPost) => {
       importedPosts.push(newVidPost);
@@ -3756,7 +3764,7 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
         (p) => p.youtubeVideoId === newVidPost.youtubeVideoId
       );
       if (existingIdx === -1) {
-        db.posts.unshift(newVidPost);
+        newlyCreatedPosts.push(newVidPost);
         return;
       }
       const existing = db.posts[existingIdx];
@@ -3775,6 +3783,10 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
         ...existing,
         privacyStatus: newVidPost.privacyStatus,
         status: newVidPost.status,
+        hashtags:
+          existing.hashtags && existing.hashtags.length > 0
+            ? existing.hashtags
+            : newVidPost.hashtags,
         thumbnail: shouldRefreshThumb
           ? {
               ...existing.thumbnail,
@@ -3785,11 +3797,15 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
       };
     };
 
+    let totalYouTubeVideos: number | null = null;
+    let hasMoreVideos = false;
+
     if (importVideos) {
       let importedViaApi = false;
       if (token) {
         try {
-          let videoIds: string[] = [];
+          const videoIds: string[] = [];
+          const seenIds = new Set<string>();
 
           // Prefer channel uploads playlistItems (returns immediate Public, Unlisted, Private & Scheduled uploads)
           const chDetailsRes = await fetch(
@@ -3807,124 +3823,165 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
             chDetailsParsed.data?.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
 
           if (uploadsPlaylistId) {
-            const plRes = await fetch(
-              `https://www.googleapis.com/youtube/v3/playlistItems?part=snippet,contentDetails&playlistId=${encodeURIComponent(
-                uploadsPlaylistId
-              )}&maxResults=12`,
-              { headers: { Authorization: `Bearer ${token}` } }
-            );
-            const plParsed = await safeParseUpstreamJson<{
-              items?: Array<{
-                contentDetails?: { videoId?: string };
-                snippet?: { resourceId?: { videoId?: string } };
-              }>;
-            }>(plRes);
-            if (plParsed.ok && Array.isArray(plParsed.data?.items)) {
-              videoIds = plParsed.data.items
-                .map((i) => i.contentDetails?.videoId || i.snippet?.resourceId?.videoId)
-                .filter((id): id is string => Boolean(id));
+            let pageToken: string | undefined;
+            const maxPages = Math.ceil(targetMaxVideos / 50);
+            for (let page = 0; page < maxPages && videoIds.length < targetMaxVideos; page++) {
+              const pageSize = Math.min(50, targetMaxVideos - videoIds.length);
+              const plUrl =
+                `https://www.googleapis.com/youtube/v3/playlistItems?part=snippet,contentDetails&playlistId=${encodeURIComponent(
+                  uploadsPlaylistId
+                )}&maxResults=${pageSize}` +
+                (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '');
+              const plRes = await fetch(plUrl, {
+                headers: { Authorization: `Bearer ${token}` },
+              });
+              const plParsed = await safeParseUpstreamJson<{
+                nextPageToken?: string;
+                pageInfo?: { totalResults?: number };
+                items?: Array<{
+                  contentDetails?: { videoId?: string };
+                  snippet?: { resourceId?: { videoId?: string } };
+                }>;
+              }>(plRes);
+              if (!plParsed.ok || !Array.isArray(plParsed.data?.items)) {
+                break;
+              }
+              if (
+                totalYouTubeVideos === null &&
+                typeof plParsed.data?.pageInfo?.totalResults === 'number'
+              ) {
+                totalYouTubeVideos = plParsed.data.pageInfo.totalResults;
+              }
+              for (const item of plParsed.data.items) {
+                const vidId = item.contentDetails?.videoId || item.snippet?.resourceId?.videoId;
+                if (vidId && !seenIds.has(vidId)) {
+                  seenIds.add(vidId);
+                  videoIds.push(vidId);
+                }
+              }
+              pageToken = plParsed.data.nextPageToken;
+              if (!pageToken) break;
             }
+            hasMoreVideos = Boolean(pageToken);
           }
 
           if (videoIds.length === 0) {
             const searchVidRes = await fetch(
               `https://www.googleapis.com/youtube/v3/search?part=id&channelId=${encodeURIComponent(
                 incoming.youtubeChannelId
-              )}&type=video&order=date&maxResults=8`,
+              )}&type=video&order=date&maxResults=${Math.min(25, targetMaxVideos)}`,
               { headers: { Authorization: `Bearer ${token}` } }
             );
             const searchVidParsed = await safeParseUpstreamJson<{
               items?: Array<{ id?: { videoId?: string } }>;
             }>(searchVidRes);
-            videoIds = (searchVidParsed.data?.items || [])
-              .map((i) => i.id?.videoId)
-              .filter((id): id is string => Boolean(id));
+            for (const item of searchVidParsed.data?.items || []) {
+              const vidId = item.id?.videoId;
+              if (vidId && !seenIds.has(vidId)) {
+                seenIds.add(vidId);
+                videoIds.push(vidId);
+              }
+            }
           }
 
           if (videoIds.length > 0) {
-            const videosRes = await fetch(
-              `https://www.googleapis.com/youtube/v3/videos?part=snippet,status&id=${encodeURIComponent(
-                videoIds.slice(0, 12).join(',')
-              )}`,
-              { headers: { Authorization: `Bearer ${token}` } }
-            );
-            const videosParsed = await safeParseUpstreamJson<{
-              items?: Array<{
-                id: string;
-                snippet?: {
-                  title?: string;
-                  description?: string;
-                  tags?: string[];
-                  publishedAt?: string;
-                  thumbnails?: {
-                    maxres?: { url?: string };
-                    standard?: { url?: string };
-                    high?: { url?: string };
-                    medium?: { url?: string };
+            for (let i = 0; i < videoIds.length; i += 50) {
+              const batchIds = videoIds.slice(i, i + 50);
+              const videosRes = await fetch(
+                `https://www.googleapis.com/youtube/v3/videos?part=snippet,status&id=${encodeURIComponent(
+                  batchIds.join(',')
+                )}`,
+                { headers: { Authorization: `Bearer ${token}` } }
+              );
+              const videosParsed = await safeParseUpstreamJson<{
+                items?: Array<{
+                  id: string;
+                  snippet?: {
+                    title?: string;
+                    description?: string;
+                    tags?: string[];
+                    publishedAt?: string;
+                    thumbnails?: {
+                      maxres?: { url?: string };
+                      standard?: { url?: string };
+                      high?: { url?: string };
+                      medium?: { url?: string };
+                    };
                   };
-                };
-                status?: {
-                  privacyStatus?: 'private' | 'unlisted' | 'public';
-                  publishAt?: string;
-                };
-              }>;
-            }>(videosRes);
+                  status?: {
+                    privacyStatus?: 'private' | 'unlisted' | 'public';
+                    publishAt?: string;
+                  };
+                }>;
+              }>(videosRes);
 
-            if (videosParsed.ok && (videosParsed.data?.items || []).length > 0) {
-              importedViaApi = true;
-              for (const item of videosParsed.data?.items || []) {
-                const privacy = item.status?.privacyStatus || 'public';
-                const mappedStatus =
-                  privacy === 'public'
-                    ? 'published'
-                    : item.status?.publishAt
-                      ? 'scheduled'
-                      : 'draft';
-                const thumbUrl =
-                  item.snippet?.thumbnails?.maxres?.url ||
-                  item.snippet?.thumbnails?.standard?.url ||
-                  item.snippet?.thumbnails?.high?.url ||
-                  item.snippet?.thumbnails?.medium?.url ||
-                  '/src/assets/images/thumb_bg_studio_1795938059963.jpg';
-                const isShortTitle =
-                  /#shorts\b/i.test(item.snippet?.title || '') ||
-                  /#shorts\b/i.test(item.snippet?.description || '');
+              if (videosParsed.ok && (videosParsed.data?.items || []).length > 0) {
+                importedViaApi = true;
+                for (const item of videosParsed.data?.items || []) {
+                  const privacy = item.status?.privacyStatus || 'public';
+                  const mappedStatus =
+                    privacy === 'public'
+                      ? 'published'
+                      : item.status?.publishAt
+                        ? 'scheduled'
+                        : 'draft';
+                  const thumbUrl =
+                    item.snippet?.thumbnails?.maxres?.url ||
+                    item.snippet?.thumbnails?.standard?.url ||
+                    item.snippet?.thumbnails?.high?.url ||
+                    item.snippet?.thumbnails?.medium?.url ||
+                    '/src/assets/images/thumb_bg_studio_1795938059963.jpg';
+                  const rawDescription = item.snippet?.description || '';
+                  const isShortTitle =
+                    /#shorts\b/i.test(item.snippet?.title || '') ||
+                    /#shorts\b/i.test(rawDescription);
+                  const extractedHashtags = sanitizeHashtagList(
+                    rawDescription.match(/#[A-Za-z0-9_]+/g) || [],
+                    isShortTitle,
+                    15
+                  );
 
-                const newVidPost: VideoPost = {
-                  id: `ytvid-${item.id}`,
-                  channelId: targetChannel.id,
-                  youtubeVideoId: item.id,
-                  privacyStatus: privacy,
-                  title: item.snippet?.title || 'YouTube Video',
-                  altTitles: [],
-                  topicBrief: '',
-                  status: mappedStatus,
-                  format: isShortTitle ? 'short' : 'long_form',
-                  scheduledFor: (
-                    item.status?.publishAt ||
-                    item.snippet?.publishedAt ||
-                    new Date().toISOString()
-                  ).slice(0, 16),
-                  description: item.snippet?.description || '',
-                  chapters: [],
-                  tags: Array.isArray(item.snippet?.tags) ? item.snippet!.tags : [],
-                  hashtags: isShortTitle ? ['#Shorts'] : [],
-                  pinnedComment: '',
-                  thumbnail: {
-                    bgImageUrl: thumbUrl,
-                    headline: '',
-                    subheadline: '',
-                    kicker: '',
-                    accentColor: '#DC2626',
-                    textAlignment: isShortTitle ? 'center' : 'left',
-                    scrimOpacity: 20,
-                    durationLabel: '',
-                    fontScale: 1,
-                  },
-                  seoNotes: ['Fetched live from connected YouTube channel'],
-                  updatedAt: new Date().toISOString(),
-                };
-                syncImportedPostRecord(newVidPost);
+                  const newVidPost: VideoPost = {
+                    id: `ytvid-${item.id}`,
+                    channelId: targetChannel.id,
+                    youtubeVideoId: item.id,
+                    privacyStatus: privacy,
+                    title: item.snippet?.title || 'YouTube Video',
+                    altTitles: [],
+                    topicBrief: '',
+                    status: mappedStatus,
+                    format: isShortTitle ? 'short' : 'long_form',
+                    scheduledFor: (
+                      item.status?.publishAt ||
+                      item.snippet?.publishedAt ||
+                      new Date().toISOString()
+                    ).slice(0, 16),
+                    description: rawDescription,
+                    chapters: [],
+                    tags: Array.isArray(item.snippet?.tags) ? item.snippet!.tags : [],
+                    hashtags:
+                      extractedHashtags.length > 0
+                        ? extractedHashtags
+                        : isShortTitle
+                          ? ['#Shorts']
+                          : [],
+                    pinnedComment: '',
+                    thumbnail: {
+                      bgImageUrl: thumbUrl,
+                      headline: '',
+                      subheadline: '',
+                      kicker: '',
+                      accentColor: '#DC2626',
+                      textAlignment: isShortTitle ? 'center' : 'left',
+                      scrimOpacity: 20,
+                      durationLabel: '',
+                      fontScale: 1,
+                    },
+                    seoNotes: ['Fetched live from connected YouTube channel'],
+                    updatedAt: new Date().toISOString(),
+                  };
+                  syncImportedPostRecord(newVidPost);
+                }
               }
             }
           }
@@ -3939,6 +3996,11 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
           for (const vid of publicVideos) {
             const isShortVid =
               /#shorts\b/i.test(vid.title) || /#shorts\b/i.test(vid.description);
+            const extractedHashtags = sanitizeHashtagList(
+              vid.description.match(/#[A-Za-z0-9_]+/g) || [],
+              isShortVid,
+              15
+            );
             const newVidPost: VideoPost = {
               id: `ytvid-${vid.id}`,
               channelId: targetChannel.id,
@@ -3953,7 +4015,12 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
               description: vid.description,
               chapters: [],
               tags: [],
-              hashtags: isShortVid ? ['#Shorts'] : [],
+              hashtags:
+                extractedHashtags.length > 0
+                  ? extractedHashtags
+                  : isShortVid
+                    ? ['#Shorts']
+                    : [],
               pinnedComment: '',
               thumbnail: {
                 bgImageUrl: vid.thumbUrl,
@@ -3977,8 +4044,18 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
       }
     }
 
+    if (newlyCreatedPosts.length > 0) {
+      db.posts = [...newlyCreatedPosts, ...db.posts];
+    }
+
     writeUserDb(uid, db);
-    res.json({ channel: targetChannel, importedPosts, workspace: db });
+    res.json({
+      channel: targetChannel,
+      importedPosts,
+      workspace: db,
+      totalYouTubeVideos,
+      hasMoreVideos,
+    });
   });
 
   // 4a. Initialize Resumable Upload Session on YouTube
