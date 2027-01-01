@@ -24,7 +24,14 @@ import type {
   VideoPost,
   YouTubeChannel,
 } from '../types';
-import { SHORTS_CTA_PRESETS, STUDIO_BACKGROUNDS, THUMBNAIL_ACCENTS } from '../constants';
+import {
+  deduplicateThumbnailTextPackage,
+  DEFAULT_THUMBNAIL_BG_URL,
+  prepareCleanThumbnailOnTextEdit,
+  SHORTS_CTA_PRESETS,
+  STUDIO_BACKGROUNDS,
+  THUMBNAIL_ACCENTS,
+} from '../constants';
 import {
   exportThumbnailToPng,
   renderThumbnailToJpegBlob,
@@ -116,10 +123,70 @@ export const ThumbnailStudio: React.FC<ThumbnailStudioProps> = ({
     key: K,
     value: ThumbnailConfig[K]
   ) => {
+    const isTextLayer =
+      key === 'headline' ||
+      key === 'subheadline' ||
+      key === 'kicker' ||
+      key === 'ctaText';
+    if (isTextLayer) {
+      const { thumbnail: cleaned, swappedBakedBg } = prepareCleanThumbnailOnTextEdit(
+        thumb,
+        { [key]: value } as Partial<ThumbnailConfig>
+      );
+      if (swappedBakedBg) {
+        setSuccessMsg(
+          'Switched to a clean backdrop so old YouTube thumbnail text does not duplicate behind your new text.'
+        );
+      }
+      onSavePost({
+        ...selectedPost,
+        thumbnail: cleaned,
+      });
+      return;
+    }
+
     onSavePost({
       ...selectedPost,
       thumbnail: { ...thumb, [key]: value },
     });
+  };
+
+  const handleSelectCleanBackdrop = (url: string) => {
+    onSavePost({
+      ...selectedPost,
+      thumbnail: {
+        ...thumb,
+        bgImageUrl: url,
+        cleanBgImageUrl: url,
+        keepYouTubeBg: false,
+      },
+    });
+  };
+
+  const handleRestoreYouTubeBg = () => {
+    if (!thumb.youtubeOriginalBgUrl) return;
+    onSavePost({
+      ...selectedPost,
+      thumbnail: {
+        ...thumb,
+        bgImageUrl: thumb.youtubeOriginalBgUrl,
+        keepYouTubeBg: true,
+      },
+    });
+  };
+
+  const handleClearOverlayText = () => {
+    onSavePost({
+      ...selectedPost,
+      thumbnail: {
+        ...thumb,
+        kicker: '',
+        headline: '',
+        subheadline: '',
+        ctaText: '',
+      },
+    });
+    setSuccessMsg('Cleared all text layers on this thumbnail.');
   };
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -129,7 +196,7 @@ export const ThumbnailStudio: React.FC<ThumbnailStudioProps> = ({
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        updateThumb('bgImageUrl', reader.result);
+        handleSelectCleanBackdrop(reader.result);
       }
     };
     reader.readAsDataURL(file);
@@ -226,17 +293,22 @@ export const ThumbnailStudio: React.FC<ThumbnailStudioProps> = ({
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
-      const { ratio: uploadedRatio, thumbnailUrl } =
+      const { ratio: uploadedRatio } =
         await uploadThumbnailWithFormatFallback(
           accessToken,
           selectedPost.youtubeVideoId,
           selectedPost.format,
           (fmt) => renderThumbnailToJpegBlob(thumb, fmt)
         );
-      if (thumbnailUrl && !thumb.bgImageUrl) {
+      if (!thumb.bgImageUrl) {
+        const cleanFallback = thumb.cleanBgImageUrl || DEFAULT_THUMBNAIL_BG_URL;
         await onSavePost({
           ...selectedPost,
-          thumbnail: { ...thumb, bgImageUrl: thumbnailUrl },
+          thumbnail: {
+            ...thumb,
+            bgImageUrl: cleanFallback,
+            cleanBgImageUrl: cleanFallback,
+          },
         });
       }
       setSuccessMsg(`Updated live YouTube video thumbnail (${uploadedRatio}).`);
@@ -303,44 +375,48 @@ export const ThumbnailStudio: React.FC<ThumbnailStudioProps> = ({
       });
       setCritique(data);
       const topVariant = data.variants?.[0];
+      const textPack = deduplicateThumbnailTextPackage({
+        kicker: topVariant ? topVariant.kicker || '' : thumb.kicker || 'MUST WATCH',
+        headline: topVariant ? topVariant.headline || '' : thumb.headline || 'WATCH THIS',
+        subheadline: topVariant
+          ? topVariant.subheadline || ''
+          : thumb.subheadline || 'DO NOT SKIP',
+        ctaText: topVariant ? topVariant.ctaText || 'WATCH NOW' : thumb.ctaText || 'WATCH NOW',
+      });
+      const { thumbnail: cleanedThumb } = prepareCleanThumbnailOnTextEdit(thumb, {
+        textAlignment: 'center',
+        scrimOpacity: Math.max(60, thumb.scrimOpacity),
+        fontScale: Math.max(1.0, Math.min(1.15, thumb.fontScale || 1.05)),
+        ...textPack,
+        durationLabel: thumb.durationLabel === '10:00' ? '0:45' : thumb.durationLabel,
+      });
       await onSavePost({
         ...selectedPost,
         format: 'short',
-        thumbnail: {
-          ...thumb,
-          textAlignment: 'center',
-          scrimOpacity: Math.max(60, thumb.scrimOpacity),
-          fontScale: Math.max(1.0, Math.min(1.15, thumb.fontScale || 1.05)),
-          kicker: (topVariant?.kicker || thumb.kicker || 'MUST WATCH').toUpperCase(),
-          headline: (topVariant?.headline || thumb.headline || 'WATCH THIS').toUpperCase(),
-          subheadline: (
-            topVariant?.subheadline ||
-            thumb.subheadline ||
-            'DO NOT SKIP'
-          ).toUpperCase(),
-          ctaText: (topVariant?.ctaText || thumb.ctaText || 'WATCH NOW').toUpperCase(),
-          durationLabel: thumb.durationLabel === '10:00' ? '0:45' : thumb.durationLabel,
-        },
+        thumbnail: cleanedThumb,
       });
       setSuccessMsg(
-        'Applied 9:16 safe-zone layout, high-contrast scrim, punchy hook copy, and CTA badge.'
+        'Applied 9:16 safe-zone layout, clean backdrop, fresh hook copy, and CTA badge.'
       );
     } catch (err) {
       // Fall back to deterministic 9:16 safe-zone framing even if AI call fails
+      const textPack = deduplicateThumbnailTextPackage({
+        kicker: thumb.kicker || 'MUST WATCH',
+        headline: thumb.headline || 'WATCH THIS',
+        subheadline: thumb.subheadline || 'QUICK TIP',
+        ctaText: thumb.ctaText || 'WATCH NOW',
+      });
+      const { thumbnail: cleanedThumb } = prepareCleanThumbnailOnTextEdit(thumb, {
+        textAlignment: 'center',
+        scrimOpacity: Math.max(60, thumb.scrimOpacity),
+        fontScale: Math.max(1.0, Math.min(1.15, thumb.fontScale || 1.05)),
+        ...textPack,
+        durationLabel: thumb.durationLabel === '10:00' ? '0:45' : thumb.durationLabel,
+      });
       await onSavePost({
         ...selectedPost,
         format: 'short',
-        thumbnail: {
-          ...thumb,
-          textAlignment: 'center',
-          scrimOpacity: Math.max(60, thumb.scrimOpacity),
-          fontScale: Math.max(1.0, Math.min(1.15, thumb.fontScale || 1.05)),
-          kicker: (thumb.kicker || 'MUST WATCH').toUpperCase(),
-          headline: (thumb.headline || 'WATCH THIS').toUpperCase(),
-          subheadline: (thumb.subheadline || 'QUICK TIP').toUpperCase(),
-          ctaText: (thumb.ctaText || 'WATCH NOW').toUpperCase(),
-          durationLabel: thumb.durationLabel === '10:00' ? '0:45' : thumb.durationLabel,
-        },
+        thumbnail: cleanedThumb,
       });
       setSuccessMsg(
         'Applied 9:16 safe-zone framing, high-contrast scrim, and CTA badge.'
@@ -683,18 +759,22 @@ export const ThumbnailStudio: React.FC<ThumbnailStudioProps> = ({
                       <button
                         key={idx}
                         type="button"
-                        onClick={() =>
+                        onClick={() => {
+                          const deduped = deduplicateThumbnailTextPackage({
+                            kicker: v.kicker || '',
+                            headline: v.headline || '',
+                            subheadline: v.subheadline || '',
+                            ctaText: v.ctaText || '',
+                          });
+                          const { thumbnail: cleanedThumb } = prepareCleanThumbnailOnTextEdit(
+                            thumb,
+                            deduped
+                          );
                           onSavePost({
                             ...selectedPost,
-                            thumbnail: {
-                              ...thumb,
-                              kicker: (v.kicker || thumb.kicker).toUpperCase(),
-                              headline: v.headline.toUpperCase(),
-                              subheadline: v.subheadline.toUpperCase(),
-                              ctaText: (v.ctaText || thumb.ctaText || '').toUpperCase(),
-                            },
-                          })
-                        }
+                            thumbnail: cleanedThumb,
+                          });
+                        }}
                         className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-left transition-colors hover:border-slate-300 hover:bg-white"
                       >
                         {v.kicker && (
@@ -751,7 +831,7 @@ export const ThumbnailStudio: React.FC<ThumbnailStudioProps> = ({
                   <button
                     key={bg.id}
                     type="button"
-                    onClick={() => updateThumb('bgImageUrl', bg.url)}
+                    onClick={() => handleSelectCleanBackdrop(bg.url)}
                     className={`overflow-hidden rounded-lg border text-left transition-all ${
                       thumb.bgImageUrl === bg.url
                         ? 'border-red-600 ring-2 ring-red-600/20'
@@ -770,6 +850,21 @@ export const ThumbnailStudio: React.FC<ThumbnailStudioProps> = ({
                   </button>
                 ))}
               </div>
+              {thumb.youtubeOriginalBgUrl &&
+                thumb.bgImageUrl !== thumb.youtubeOriginalBgUrl && (
+                  <div className="mt-2 flex items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-900">
+                    <span>
+                      Using clean backdrop so previous YouTube text does not duplicate.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleRestoreYouTubeBg}
+                      className="shrink-0 font-semibold text-amber-800 underline hover:text-amber-950"
+                    >
+                      Use YT Image
+                    </button>
+                  </div>
+                )}
             </div>
 
             <div className="space-y-3 border-t border-slate-100 pt-4">
@@ -893,6 +988,20 @@ export const ThumbnailStudio: React.FC<ThumbnailStudioProps> = ({
             </div>
 
             <div className="space-y-3 border-t border-slate-100 pt-4">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Text Layers
+                </span>
+                {(thumb.kicker || thumb.headline || thumb.subheadline || thumb.ctaText) && (
+                  <button
+                    type="button"
+                    onClick={handleClearOverlayText}
+                    className="text-[11px] font-medium text-slate-500 hover:text-red-600"
+                  >
+                    Clear All Text
+                  </button>
+                )}
+              </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700">
                   Kicker Badge (2 words max)
