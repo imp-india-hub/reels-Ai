@@ -82,6 +82,7 @@ import {
   DEFAULT_THUMBNAIL_BG_URL,
   normalizeAssetUrl,
   replaceShortsInTitleWithBrand,
+  YOUTUBE_HASHTAG_MAX,
 } from './constants';
 
 const LEGACY_WORKSPACE_STORAGE_KEY = 'tubepilot_workspace_v1';
@@ -139,17 +140,21 @@ function readLocalWorkspace(uid: string): WorkspaceData | null {
     const channelById = new Map(parsed.channels.map((c) => [c.id, c]));
     return {
       ...parsed,
-      posts: parsed.posts.map((p) =>
-        /#shorts\b/i.test(p.title || '')
-          ? {
-              ...p,
-              title: replaceShortsInTitleWithBrand(
-                p.title,
-                channelById.get(p.channelId)?.name
-              ),
-            }
-          : p
-      ),
+      posts: parsed.posts.map((p) => {
+        if (!/#shorts\b/i.test(p.title || '')) return p;
+        const hasShortsDesc = p.hashtags.some((h) => h.toLowerCase() === '#shorts');
+        return {
+          ...p,
+          title: replaceShortsInTitleWithBrand(
+            p.title,
+            channelById.get(p.channelId)?.name
+          ),
+          hashtags:
+            p.format === 'short' && !hasShortsDesc
+              ? ['#Shorts', ...p.hashtags].slice(0, YOUTUBE_HASHTAG_MAX)
+              : p.hashtags,
+        };
+      }),
     };
   } catch {
     // Ignore storage errors
@@ -361,17 +366,26 @@ export default function App() {
             curBg.startsWith('/src/assets/') ||
             curBg.includes('i.ytimg.com');
 
+          const titleHadShorts = /#shorts\b/i.test(existing.title || '');
+          const baseTags =
+            existing.hashtags && existing.hashtags.length > 0
+              ? existing.hashtags
+              : live.hashtags || [];
+          const nextTags =
+            titleHadShorts &&
+            existing.format === 'short' &&
+            !baseTags.some((h) => h.toLowerCase() === '#shorts')
+              ? ['#Shorts', ...baseTags].slice(0, YOUTUBE_HASHTAG_MAX)
+              : baseTags;
+
           return {
             ...existing,
-            title: /#shorts\b/i.test(existing.title)
+            title: titleHadShorts
               ? replaceShortsInTitleWithBrand(existing.title, cleanImported.name)
               : existing.title,
             privacyStatus: live.privacyStatus ?? existing.privacyStatus,
             status: live.status ?? existing.status,
-            hashtags:
-              existing.hashtags && existing.hashtags.length > 0
-                ? existing.hashtags
-                : live.hashtags,
+            hashtags: nextTags,
             thumbnail: shouldRefreshThumb
               ? {
                   ...existing.thumbnail,
