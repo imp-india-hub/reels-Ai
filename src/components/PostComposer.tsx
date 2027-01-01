@@ -31,6 +31,7 @@ import type {
   YouTubePrivacyStatus,
 } from '../types';
 import {
+  formatBrandHashtag,
   replaceShortsInTitleWithBrand,
   YOUTUBE_DESCRIPTION_FOLD_CHARS,
   YOUTUBE_HASHTAG_MAX,
@@ -275,7 +276,6 @@ export const PostComposer: React.FC<PostComposerProps> = ({
     if (
       selectedPost.format === 'short' &&
       !baseHashtags.some((h) => h.toLowerCase() === '#shorts') &&
-      !/#shorts\b/i.test(selectedPost.title) &&
       !/#shorts\b/i.test(selectedPost.description)
     ) {
       baseHashtags.unshift('#Shorts');
@@ -309,8 +309,8 @@ export const PostComposer: React.FC<PostComposerProps> = ({
       selectedPost.tags.some((t) => descFirstFold.includes(t.toLowerCase()));
     const hasShortsTag =
       selectedPost.hashtags.some((h) => h.toLowerCase() === '#shorts') ||
-      /#shorts\b/i.test(selectedPost.title) ||
       /#shorts\b/i.test(selectedPost.description);
+    const titleHasNoShorts = !/#shorts\b/i.test(selectedPost.title);
 
     return [
       {
@@ -321,6 +321,11 @@ export const PostComposer: React.FC<PostComposerProps> = ({
         detail: `${titleLen} / ${titleMax} chars`,
       },
       {
+        label: `Title avoids #Shorts (use ${formatBrandHashtag(channel.name) || '#Brand'} instead)`,
+        passed: titleHasNoShorts,
+        detail: titleHasNoShorts ? 'No #Shorts in title' : 'Swap #Shorts for brand tag',
+      },
+      {
         label: `Primary topic keyword in first ${foldChars} description chars`,
         passed: keywordInFold,
         detail: keywordInFold ? 'Above-the-fold aligned' : 'Add primary keyword to line 1',
@@ -328,7 +333,7 @@ export const PostComposer: React.FC<PostComposerProps> = ({
       ...(shortMode
         ? [
             {
-              label: '#Shorts indexing tag included for Shorts shelf',
+              label: '#Shorts indexing tag included in description hashtags',
               passed: hasShortsTag,
               detail: hasShortsTag ? '#Shorts active' : 'Auto-added on export/publish',
             },
@@ -612,6 +617,7 @@ export const PostComposer: React.FC<PostComposerProps> = ({
               privacyStatus,
               publishAt: publishAtIso,
               format: effectiveFormat,
+              channelName: channel.name,
               contentType: videoFile.type || 'video/mp4',
               contentLength: videoFile.size,
             }),
@@ -794,6 +800,7 @@ export const PostComposer: React.FC<PostComposerProps> = ({
               description: fullCompiledDescription,
               tags: selectedPost.tags,
               privacyStatus: selectedPost.privacyStatus || privacyStatus,
+              channelName: channel.name,
             }),
           }
         );
@@ -1460,21 +1467,50 @@ export const PostComposer: React.FC<PostComposerProps> = ({
           {/* Title & Posting Metadata */}
           <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-5">
             <div>
-              <div className="flex items-center justify-between">
-                <label className="text-sm font-semibold text-slate-900">
-                  02. {isShort ? 'Shorts Title' : 'Video Title'} &amp; Publishing Slot
-                </label>
-                <span
-                  className={`font-mono text-xs tabular-nums ${
-                    selectedPost.title.length > optimalTitleMax
-                      ? 'text-amber-700'
-                      : 'text-slate-500'
-                  }`}
-                >
-                  {selectedPost.title.length} / {optimalTitleMax} optimal (max{' '}
-                  {YOUTUBE_TITLE_HARD_MAX})
-                </span>
-              </div>
+              {(() => {
+                const brandTag = formatBrandHashtag(channel.name);
+                const hasBrandTagInTitle = Boolean(
+                  brandTag &&
+                    selectedPost.title.toLowerCase().includes(brandTag.toLowerCase())
+                );
+                return (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-sm font-semibold text-slate-900">
+                      02. {isShort ? 'Shorts Title' : 'Video Title'} &amp; Publishing Slot
+                    </label>
+                    <div className="flex items-center gap-2">
+                      {brandTag && !hasBrandTagInTitle && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const base = replaceShortsInTitleWithBrand(
+                              selectedPost.title,
+                              channel.name
+                            );
+                            const nextTitle = base.toLowerCase().includes(brandTag.toLowerCase())
+                              ? base
+                              : `${base.trim()} ${brandTag}`.trim().slice(0, YOUTUBE_TITLE_HARD_MAX);
+                            updateField('title', nextTitle);
+                          }}
+                          className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                        >
+                          + {brandTag}
+                        </button>
+                      )}
+                      <span
+                        className={`font-mono text-xs tabular-nums ${
+                          selectedPost.title.length > optimalTitleMax
+                            ? 'text-amber-700'
+                            : 'text-slate-500'
+                        }`}
+                      >
+                        {selectedPost.title.length} / {optimalTitleMax} optimal (max{' '}
+                        {YOUTUBE_TITLE_HARD_MAX})
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
               <input
                 type="text"
                 maxLength={YOUTUBE_TITLE_HARD_MAX}
@@ -1485,10 +1521,12 @@ export const PostComposer: React.FC<PostComposerProps> = ({
               {/#shorts\b/i.test(selectedPost.title) && (
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
                   <span>
-                    Title contains <span className="font-mono font-semibold">#Shorts</span>. Use
-                    your brand/page name (<span className="font-semibold">{channel.name}</span>)
+                    Title contains <span className="font-mono font-semibold">#Shorts</span>. Use{' '}
+                    <span className="font-mono font-semibold">
+                      {formatBrandHashtag(channel.name) || channel.name}
+                    </span>{' '}
                     in the title instead and keep <span className="font-mono">#Shorts</span> in
-                    hashtags.
+                    Section 03 Hashtags.
                   </span>
                   <button
                     type="button"
@@ -1515,7 +1553,7 @@ export const PostComposer: React.FC<PostComposerProps> = ({
                     }}
                     className="rounded-md bg-amber-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-800 whitespace-nowrap"
                   >
-                    Use {channel.name} instead
+                    Use {formatBrandHashtag(channel.name) || channel.name} instead
                   </button>
                 </div>
               )}
