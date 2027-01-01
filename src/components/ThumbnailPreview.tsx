@@ -443,7 +443,7 @@ async function renderThumbnailToCanvas(
       config.textAlignment === 'left' && !isShort
         ? width * 0.6
         : width - padX - rightSafePad;
-    const words = config.headline.toUpperCase().split(' ');
+    const words = config.headline.trim().toUpperCase().split(/\s+/).filter(Boolean);
     const lines: string[] = [];
     let currentLine = '';
 
