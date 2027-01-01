@@ -2004,6 +2004,17 @@ function sanitizeHashtagList(
   return out;
 }
 
+function formatBrandHashtag(brandName?: string | null): string {
+  const cleaned = (brandName || '')
+    .trim()
+    .replace(/^[@#]+/, '')
+    .split(/[^\p{L}\p{N}_]+/u)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join('');
+  return cleaned ? `#${cleaned}` : '';
+}
+
 function replaceShortsInTitleWithBrand(
   rawTitle: string,
   brandName?: string,
@@ -2011,34 +2022,38 @@ function replaceShortsInTitleWithBrand(
 ): string {
   const trimmed = (rawTitle || '').trim();
   if (!trimmed) return '';
-  if (!/#shorts\b/i.test(trimmed)) return trimmed.slice(0, maxLen).trim();
+  if (!/(?:^|[\s(\[|\-—:/•,])#shorts\b/i.test(trimmed)) {
+    return trimmed.slice(0, maxLen).trim();
+  }
 
   const stripped = trimmed
     .replace(/\(\s*#shorts\b\s*\)|\[\s*#shorts\b\s*\]/gi, ' ')
     .replace(/(?:^|\s*[|\-—:/•]+\s*)#shorts\b(?:\s*[|\-—:/•]+\s*)?/gi, ' ')
-    .replace(/#shorts\b/gi, ' ')
+    .replace(/(^|\s)#shorts\b/gi, '$1')
     .replace(/\s*[|\-—:/•]+\s*$/g, '')
     .replace(/^\s*[|\-—:/•]+\s*/g, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
 
-  const cleanBrand = (brandName || '').trim();
-  if (!cleanBrand) {
-    return (stripped || 'Video Update').slice(0, maxLen).trim();
-  }
+  const brandTag = formatBrandHashtag(brandName);
   if (!stripped) {
-    return cleanBrand.slice(0, maxLen).trim();
+    return (brandTag || (brandName || '').trim() || 'Video Update')
+      .slice(0, maxLen)
+      .trim();
   }
-  if (stripped.toLowerCase().includes(cleanBrand.toLowerCase())) {
-    return stripped.slice(0, maxLen).trim();
-  }
-  const suffix = ` | ${cleanBrand}`;
-  if (stripped.length + suffix.length <= maxLen) {
-    return `${stripped}${suffix}`;
-  }
-  const available = maxLen - suffix.length;
-  if (available >= 16) {
-    return `${stripped.slice(0, available).trim()}${suffix}`;
+  if (
+    brandTag &&
+    !stripped.toLowerCase().includes(brandTag.toLowerCase()) &&
+    !(brandName && stripped.toLowerCase().includes(brandName.trim().toLowerCase()))
+  ) {
+    const suffix = ` ${brandTag}`;
+    if (stripped.length + suffix.length <= maxLen) {
+      return `${stripped}${suffix}`;
+    }
+    const available = maxLen - suffix.length;
+    if (available >= 16) {
+      return `${stripped.slice(0, available).trim()}${suffix}`;
+    }
   }
   return stripped.slice(0, maxLen).trim();
 }
@@ -2060,6 +2075,7 @@ function replaceShortsInTitleWithBrand(
       }
 
       const isShort = format === 'short';
+      const brandHashtag = formatBrandHashtag(channel?.name) || '#Channel';
       const ai = getAiClient();
       const prompt = `You are an elite YouTube growth strategist and SEO copywriter.
 Optimize a complete, high-retention YouTube upload package tailored specifically for ${
@@ -2067,6 +2083,7 @@ Optimize a complete, high-retention YouTube upload package tailored specifically
       }.
 
 Channel Name: ${channel?.name || 'Creator Channel'} (${channel?.handle || '@creator'})
+Brand Title Hashtag: ${brandHashtag}
 Channel Niche: ${channel?.niche || 'General'}
 Target Audience: ${channel?.targetAudience || 'YouTube viewers'}
 Brand Voice: ${channel?.brandVoice || 'Clear and engaging'}
@@ -2079,8 +2096,8 @@ Priority Target Keywords: ${targetKeywords || '(auto-select highest performing)'
 Requirements:
 ${
   isShort
-    ? `1. recommendedTitle: Ultra-punchy Shorts feed title strictly <= 55 characters featuring the Brand / Page Name ("${channel?.name || 'Channel'}") instead of #Shorts (e.g., "Hook Title | ${channel?.name || 'Channel'}"). NEVER put #Shorts or any #hashtag in the title—#Shorts belongs only in description hashtags.
-2. altTitles: 3 distinct high-curiosity Shorts A/B title variations (each <= 60 chars) using the Brand / Page Name where natural and NEVER including #Shorts or any #hashtag in the title.
+    ? `1. recommendedTitle: Ultra-punchy Shorts feed title strictly <= 55 characters. NEVER put #Shorts in the title—use the Brand Title Hashtag (${brandHashtag}) instead where applicable (e.g., "Hook Title ${brandHashtag}"), while keeping #Shorts strictly inside description hashtags.
+2. altTitles: 3 distinct high-curiosity Shorts A/B title variations (each <= 60 chars). Include ${brandHashtag} naturally in 1-2 variations where applicable, and NEVER put #Shorts in any title.
 3. seoDescription: Tight, high-impact Shorts description whose first 100 characters pack the primary search keyword and curiosity hook (Shorts feed only displays ~100 chars initially), followed by 1 concise value takeaway paragraph and a replay/comment CTA. Do NOT include timestamps inside seoDescription.
 4. chapters: Exactly 3 fast-paced Shorts retention beats starting at 00:00 (e.g., 00:00 2-Second Hook, 00:05 Core Reveal/Action, 00:40 Seamless Loop & CTA).
 5. tags: 14 to 18 high-performing Shorts discovery tags (including "shorts", niche short-form queries, and long-tail keywords) keeping comma-joined length between 320 and 480 characters (strictly under 500).
@@ -2094,8 +2111,8 @@ ${
 9. thumbnailSubheadline: 2 punchy words (max 16 chars) creating tension with the title.
 10. thumbnailKicker: Short 2-word vertical badge label (max 14 chars).
 11. seoNotes: 3 concise rationales covering 2-second hook retention, Shorts shelf #Shorts indexing, and loop/comment velocity.`
-    : `1. recommendedTitle: High-CTR, natural, curiosity/value-driven 16:9 search & browse title strictly <= 60 characters (featuring the Brand / Page Name "${channel?.name || 'Channel'}" when branding fits, and NEVER putting #Shorts or any #hashtag in the title).
-2. altTitles: 3 distinct A/B test title variations (each <= 65 chars, NEVER including #Shorts or any #hashtag).
+    : `1. recommendedTitle: High-CTR, natural, curiosity/value-driven 16:9 search & browse title strictly <= 60 characters (never put #Shorts in the title; include ${brandHashtag} where applicable/natural for brand discovery).
+2. altTitles: 3 distinct A/B test title variations (each <= 65 chars, NEVER including #Shorts; include ${brandHashtag} in 1-2 variations where applicable).
 3. seoDescription: A compelling YouTube description whose first 150 characters hook the viewer AND front-load the primary search keyword naturally. Include 2 crisp paragraphs explaining what viewers will gain plus a natural subscribe/comment CTA. Do NOT include chapter timestamps inside seoDescription (return chapters separately).
 4. chapters: 5-6 clear timestamp chapters starting at 00:00 that use searchable topic labels.
 5. tags: 14 to 18 high-performing YouTube tags mixing broad category terms, mid-tail phrases, and long-tail search queries. Keep total comma-joined character length between 340 and 480 characters (strictly under YouTube's 500-character limit).
@@ -2571,7 +2588,7 @@ Return JSON with:
             title: {
               type: Type.STRING,
               description:
-                'SEO-optimized video title (<=60 chars). Never put #Shorts or hashtags in the title; use channel/brand name instead.',
+                'SEO-optimized video title (<=60 chars). Never put #Shorts in the title; include #BrandName hashtag where applicable instead.',
             },
             topicBrief: { type: Type.STRING, description: 'Brief summary of video angle' },
             status: {
@@ -3998,9 +4015,10 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
                     item.snippet?.thumbnails?.high?.url ||
                     item.snippet?.thumbnails?.medium?.url ||
                     '/src/assets/images/thumb_bg_studio_1795938059963.jpg';
+                  const rawTitle = item.snippet?.title || 'YouTube Video';
                   const rawDescription = item.snippet?.description || '';
                   const isShortTitle =
-                    /#shorts\b/i.test(item.snippet?.title || '') ||
+                    /#shorts\b/i.test(rawTitle) ||
                     /#shorts\b/i.test(rawDescription);
                   const extractedHashtags = sanitizeHashtagList(
                     rawDescription.match(/#[A-Za-z0-9_]+/g) || [],
@@ -4147,6 +4165,7 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
         contentType,
         contentLength,
         format,
+        channelName,
       } = req.body as {
         title: string;
         description: string;
@@ -4156,6 +4175,7 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
         contentType?: string;
         contentLength: number;
         format?: 'long_form' | 'short';
+        channelName?: string;
       };
 
       if (!contentLength || contentLength <= 0) {
@@ -4183,11 +4203,14 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
         statusBody.publishAt = parsedPublishDate.toISOString();
       }
 
+      const cleanUploadTitle =
+        replaceShortsInTitleWithBrand(title || 'Untitled Video', channelName, 100) ||
+        'Untitled Video';
+
       let finalDescription = description || '';
       if (
         format === 'short' &&
-        !/#shorts\b/i.test(finalDescription) &&
-        !/#shorts\b/i.test(title || '')
+        !/#shorts\b/i.test(finalDescription)
       ) {
         finalDescription = `${finalDescription.trim()}\n\n#Shorts`.trim();
       }
@@ -4204,7 +4227,7 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
           },
           body: JSON.stringify({
             snippet: {
-              title: (title || 'Untitled Video').slice(0, 100),
+              title: cleanUploadTitle,
               description: finalDescription,
               tags: Array.isArray(tags) ? tags : [],
               categoryId: '22',
@@ -4333,11 +4356,12 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
       return;
     }
     const { youtubeVideoId } = req.params;
-    const { title, description, tags, privacyStatus } = req.body as {
+    const { title, description, tags, privacyStatus, channelName } = req.body as {
       title: string;
       description: string;
       tags: string[];
       privacyStatus?: 'private' | 'unlisted' | 'public';
+      channelName?: string;
     };
 
     try {
@@ -4367,6 +4391,11 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
       const existingPrivacy =
         getParsed.data.items[0].status?.privacyStatus || 'private';
 
+      const cleanUpdateTitle =
+        replaceShortsInTitleWithBrand(title || 'Untitled Video', channelName, 100) ||
+        'Untitled Video';
+      const finalUpdateDesc = description || '';
+
       const putRes = await fetch(
         'https://www.googleapis.com/youtube/v3/videos?part=snippet,status',
         {
@@ -4378,8 +4407,8 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
           body: JSON.stringify({
             id: youtubeVideoId,
             snippet: {
-              title: (title || 'Untitled Video').slice(0, 100),
-              description: description || '',
+              title: cleanUpdateTitle,
+              description: finalUpdateDesc,
               tags: Array.isArray(tags) ? tags : [],
               categoryId,
             },
