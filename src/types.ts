@@ -14,6 +14,7 @@ export interface ThumbnailConfig {
   scrimOpacity: number;
   durationLabel: string;
   fontScale: number;
+  ctaText?: string;
   logoUrl?: string;
   logoScale?: number;
   logoBgStyle?: ThumbnailLogoBgStyle;
