@@ -2058,6 +2058,83 @@ function replaceShortsInTitleWithBrand(
   return stripped.slice(0, maxLen).trim();
 }
 
+const YT_RAW_STILL_RE = /\/(?:hq)?[123]\.(?:jpg|webp)(?:\?|$)/i;
+const DEFAULT_SERVER_CLEAN_THUMB_BG = '/src/assets/images/thumb_bg_studio_1795938059963.jpg';
+const SERVER_CTA_FALLBACKS = ['WATCH NOW', 'SAVE THIS', 'TRY TODAY', 'LEARN HOW', 'FULL GUIDE'];
+
+function isYouTubeBakedThumbUrl(url?: string | null): boolean {
+  const clean = (url || '').trim();
+  if (!clean) return false;
+  if (!/^https?:\/\/[^/]*ytimg\.com\//i.test(clean)) return false;
+  return !YT_RAW_STILL_RE.test(clean);
+}
+
+function sanitizeThumbnailField(value?: unknown): string {
+  const raw = (typeof value === 'string' ? value : '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toUpperCase();
+  if (!raw) return '';
+  const words = raw.split(' ').filter(Boolean);
+  const dedupedWords: string[] = [];
+  for (const w of words) {
+    if (dedupedWords[dedupedWords.length - 1] !== w) {
+      dedupedWords.push(w);
+    }
+  }
+  const half = Math.floor(dedupedWords.length / 2);
+  if (
+    dedupedWords.length >= 2 &&
+    dedupedWords.length % 2 === 0 &&
+    dedupedWords.slice(0, half).join(' ') === dedupedWords.slice(half).join(' ')
+  ) {
+    return dedupedWords.slice(0, half).join(' ');
+  }
+  return dedupedWords.join(' ');
+}
+
+function deduplicateThumbnailFields(input: {
+  kicker?: unknown;
+  headline?: unknown;
+  subheadline?: unknown;
+  ctaText?: unknown;
+}) {
+  let kicker = sanitizeThumbnailField(input.kicker);
+  const headline = sanitizeThumbnailField(input.headline);
+  let subheadline = sanitizeThumbnailField(input.subheadline);
+  let ctaText = sanitizeThumbnailField(input.ctaText);
+
+  if (headline) {
+    if (subheadline === headline) {
+      subheadline = '';
+    } else if (subheadline.includes(headline) && subheadline.length > headline.length) {
+      subheadline = subheadline.replace(headline, '').replace(/\s+/g, ' ').trim();
+    }
+    if (kicker === headline || (subheadline && kicker === subheadline)) {
+      kicker = '';
+    } else if (kicker.includes(headline) && kicker.length > headline.length) {
+      kicker = kicker.replace(headline, '').replace(/\s+/g, ' ').trim();
+    }
+  }
+
+  if (kicker && subheadline && kicker === subheadline) {
+    subheadline = '';
+  }
+
+  if (
+    ctaText &&
+    (ctaText === headline || ctaText === subheadline || ctaText === kicker)
+  ) {
+    ctaText =
+      SERVER_CTA_FALLBACKS.find(
+        (p) => p !== headline && p !== subheadline && p !== kicker
+      ) || '';
+  }
+
+  return { kicker, headline, subheadline, ctaText };
+}
+
+
   // AI Route 1: Full SEO Package Generation
   app.post('/api/ai/optimize-post', async (req: Request, res: Response) => {
     try {
@@ -2107,10 +2184,10 @@ ${
    - Niches: 4-5 targeted sub-niche and audience hashtags
    - Reach: 3-4 high-volume broad discovery hashtags (e.g., #YouTubeShorts, #ViralShorts, broad category hashtags)
 7. pinnedComment: A short, low-friction poll or 1-word answer prompt designed to keep viewers reading comments while the Short loops for extra watch time.
-8. thumbnailHeadline: 1-2 ultra-bold uppercase words (max 14 chars) centered inside the 9:16 vertical Shorts safe zone for instant legibility.
-9. thumbnailSubheadline: 2 punchy words (max 16 chars) creating tension with the title.
-10. thumbnailKicker: Short 2-word vertical badge label (max 14 chars).
-11. thumbnailCta: High-converting 2-word action CTA pill badge for the 9:16 cover (max 14 chars, uppercase, e.g., "WATCH NOW", "SAVE THIS", "TRY TODAY", "LEARN HOW").
+8. thumbnailHeadline: 1-2 ultra-bold uppercase words (max 14 chars) centered inside the 9:16 vertical Shorts safe zone for instant legibility. Completely replace any previous thumbnail words.
+9. thumbnailSubheadline: 2 punchy words (max 16 chars) creating tension with the title — MUST NOT repeat words from thumbnailHeadline, thumbnailKicker, or thumbnailCta.
+10. thumbnailKicker: Short 2-word vertical badge label (max 14 chars) — distinct from headline and subheadline (zero duplicate words).
+11. thumbnailCta: High-converting 2-word action CTA pill badge for the 9:16 cover (max 14 chars, uppercase, e.g., "WATCH NOW", "SAVE THIS", "TRY TODAY", "LEARN HOW") — distinct from headline and subheadline.
 12. seoNotes: 3 concise rationales covering 2-second hook retention, Shorts shelf #Shorts indexing, and loop/comment velocity.`
     : `1. recommendedTitle: High-CTR, natural, curiosity/value-driven 16:9 search & browse title strictly <= 60 characters (never put #Shorts in the title; include ${brandHashtag} where applicable/natural for brand discovery).
 2. altTitles: 3 distinct A/B test title variations (each <= 65 chars, NEVER including #Shorts; include ${brandHashtag} in 1-2 variations where applicable).
@@ -2123,10 +2200,10 @@ ${
    - Niches: 4-5 targeted sub-niche & audience discovery hashtags
    - Reach: 4-5 high-volume broad discovery hashtags
 7. pinnedComment: A conversation-starting pinned comment tailored to spark thoughtful discussion right after publishing.
-8. thumbnailHeadline: 2-3 punchy uppercase words (max 18 chars) that complement (never repeat verbatim) the title for a 1280x720 16:9 thumbnail.
-9. thumbnailSubheadline: 2-3 supporting words (max 20 chars).
-10. thumbnailKicker: Short 2-word context label (max 16 chars).
-11. thumbnailCta: Crisp 2-word action CTA pill badge for the cover (max 14 chars, uppercase, e.g., "FULL GUIDE", "WATCH NOW", "STEP BY STEP").
+8. thumbnailHeadline: 2-3 punchy uppercase words (max 18 chars) that complement (never repeat verbatim) the title for a 1280x720 16:9 thumbnail. Completely replace any previous thumbnail words.
+9. thumbnailSubheadline: 2-3 supporting words (max 20 chars) — MUST NOT repeat words from thumbnailHeadline, thumbnailKicker, or thumbnailCta.
+10. thumbnailKicker: Short 2-word context label (max 16 chars) — distinct from headline and subheadline (zero duplicate words).
+11. thumbnailCta: Crisp 2-word action CTA pill badge for the cover (max 14 chars, uppercase, e.g., "FULL GUIDE", "WATCH NOW", "STEP BY STEP") — distinct from headline and subheadline.
 12. seoNotes: 3 concise, actionable rationales explaining the search keyword placement, 16:9 CTR curiosity gap, and retention chapter flow.`
 }`;
 
@@ -2196,6 +2273,16 @@ ${
       if (Array.isArray(parsed.hashtags)) {
         parsed.hashtags = sanitizeHashtagList(parsed.hashtags, isShort, 15);
       }
+      const dedupedThumb = deduplicateThumbnailFields({
+        kicker: parsed.thumbnailKicker,
+        headline: parsed.thumbnailHeadline,
+        subheadline: parsed.thumbnailSubheadline,
+        ctaText: parsed.thumbnailCta,
+      });
+      parsed.thumbnailKicker = dedupedThumb.kicker;
+      parsed.thumbnailHeadline = dedupedThumb.headline;
+      parsed.thumbnailSubheadline = dedupedThumb.subheadline;
+      parsed.thumbnailCta = dedupedThumb.ctaText;
       res.json(parsed);
     } catch (err) {
       const formatted = formatGeminiError(err);
@@ -2510,7 +2597,7 @@ Check whether the cover/thumbnail creates a curiosity gap instead of repeating t
 Return JSON with:
 - "verdict": 2-sentence critique of the title + visual packaging + CTA impact
 - "improvements": 3 concrete actionable tweaks
-- "variants": 3 punchier cover alternatives, each with uppercase "kicker" (1-2 words), "headline" (1-3 words), "subheadline" (2 words), "ctaText" (2-word CTA pill like "WATCH NOW" / "SAVE THIS" / "TRY TODAY"), and "angle" (short rationale)`,
+- "variants": 3 punchier cover alternatives, each with uppercase "kicker" (1-2 words), "headline" (1-3 words), "subheadline" (2 words), "ctaText" (2-word CTA pill like "WATCH NOW" / "SAVE THIS" / "TRY TODAY"), and "angle" (short rationale). Every variant MUST completely replace prior text and NEVER repeat the same word or phrase across kicker, headline, subheadline, and ctaText.`,
         config: {
           responseMimeType: 'application/json',
           responseSchema: {
@@ -2538,7 +2625,34 @@ Return JSON with:
         },
       });
 
-      const parsed = JSON.parse((response.text ?? '{}').trim());
+      const parsed = JSON.parse((response.text ?? '{}').trim()) as {
+        verdict?: string;
+        improvements?: string[];
+        variants?: Array<{
+          kicker?: string;
+          headline?: string;
+          subheadline?: string;
+          ctaText?: string;
+          angle?: string;
+        }>;
+      };
+      if (Array.isArray(parsed.variants)) {
+        parsed.variants = parsed.variants.map((v) => {
+          const clean = deduplicateThumbnailFields({
+            kicker: v?.kicker,
+            headline: v?.headline,
+            subheadline: v?.subheadline,
+            ctaText: v?.ctaText,
+          });
+          return {
+            ...v,
+            kicker: clean.kicker,
+            headline: clean.headline,
+            subheadline: clean.subheadline,
+            ctaText: clean.ctaText,
+          };
+        });
+      }
       res.json(parsed);
     } catch (err) {
       const formatted = formatGeminiError(err);
@@ -2830,7 +2944,37 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
               tags: Array.isArray(args.tags) ? args.tags.map(String) : existing.tags,
               thumbnail:
                 typeof args.thumbnailHeadline === 'string'
-                  ? { ...existing.thumbnail, headline: args.thumbnailHeadline.toUpperCase() }
+                  ? (() => {
+                      const cleanHeadline = sanitizeThumbnailField(args.thumbnailHeadline);
+                      const shouldSwapBaked =
+                        Boolean(cleanHeadline) &&
+                        isYouTubeBakedThumbUrl(existing.thumbnail?.bgImageUrl) &&
+                        !existing.thumbnail?.keepYouTubeBg;
+                      const cleanBg =
+                        existing.thumbnail?.cleanBgImageUrl &&
+                        !isYouTubeBakedThumbUrl(existing.thumbnail.cleanBgImageUrl)
+                          ? existing.thumbnail.cleanBgImageUrl
+                          : DEFAULT_SERVER_CLEAN_THUMB_BG;
+                      const deduped = deduplicateThumbnailFields({
+                        kicker: existing.thumbnail?.kicker,
+                        headline: cleanHeadline,
+                        subheadline: existing.thumbnail?.subheadline,
+                        ctaText: existing.thumbnail?.ctaText,
+                      });
+                      return {
+                        ...existing.thumbnail,
+                        ...deduped,
+                        ...(shouldSwapBaked
+                          ? {
+                              youtubeOriginalBgUrl:
+                                existing.thumbnail?.youtubeOriginalBgUrl ||
+                                existing.thumbnail?.bgImageUrl,
+                              cleanBgImageUrl: cleanBg,
+                              bgImageUrl: cleanBg,
+                            }
+                          : {}),
+                      };
+                    })()
                   : existing.thumbnail,
               updatedAt: new Date().toISOString(),
             };
@@ -3860,14 +4004,18 @@ When the user asks you to create videos, schedule posts, rewrite descriptions/ta
       const hasCustomOverlay = Boolean(
         existing.thumbnail?.headline?.trim() ||
           existing.thumbnail?.subheadline?.trim() ||
-          existing.thumbnail?.kicker?.trim()
+          existing.thumbnail?.kicker?.trim() ||
+          existing.thumbnail?.ctaText?.trim()
       );
       const curBg = existing.thumbnail?.bgImageUrl || '';
+      const hasCleanSavedBg = Boolean(
+        existing.thumbnail?.cleanBgImageUrl &&
+          !isYouTubeBakedThumbUrl(existing.thumbnail.cleanBgImageUrl)
+      );
       const shouldRefreshThumb =
-        !hasCustomOverlay ||
-        !curBg ||
-        curBg.startsWith('/src/assets/') ||
-        curBg.includes('i.ytimg.com');
+        !hasCleanSavedBg &&
+        !hasCustomOverlay &&
+        (!curBg || isYouTubeBakedThumbUrl(curBg));
       db.posts[existingIdx] = {
         ...existing,
         title: /#shorts\b/i.test(existing.title)
