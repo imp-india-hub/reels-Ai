@@ -6,6 +6,9 @@ export type YouTubePrivacyStatus = 'private' | 'unlisted' | 'public';
 
 export interface ThumbnailConfig {
   bgImageUrl: string;
+  cleanBgImageUrl?: string;
+  youtubeOriginalBgUrl?: string;
+  keepYouTubeBg?: boolean;
   headline: string;
   subheadline: string;
   kicker: string;
