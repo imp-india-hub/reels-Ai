@@ -80,6 +80,7 @@ import {
 import {
   DEFAULT_CHANNEL_AVATAR_URL,
   DEFAULT_THUMBNAIL_BG_URL,
+  isYouTubeBakedThumbUrl,
   normalizeAssetUrl,
   replaceShortsInTitleWithBrand,
   YOUTUBE_HASHTAG_MAX,
@@ -123,6 +124,9 @@ function sanitizeOwnedWorkspace(
               ...p.thumbnail,
               bgImageUrl:
                 normalizeAssetUrl(p.thumbnail.bgImageUrl) || DEFAULT_THUMBNAIL_BG_URL,
+              ...(p.thumbnail.cleanBgImageUrl
+                ? { cleanBgImageUrl: normalizeAssetUrl(p.thumbnail.cleanBgImageUrl) }
+                : {}),
             },
           }
         : p
@@ -357,14 +361,18 @@ export default function App() {
           const hasCustomOverlay = Boolean(
             existing.thumbnail?.headline?.trim() ||
               existing.thumbnail?.subheadline?.trim() ||
-              existing.thumbnail?.kicker?.trim()
+              existing.thumbnail?.kicker?.trim() ||
+              existing.thumbnail?.ctaText?.trim()
           );
           const curBg = existing.thumbnail?.bgImageUrl || '';
+          const hasCleanSavedBg = Boolean(
+            existing.thumbnail?.cleanBgImageUrl &&
+              !isYouTubeBakedThumbUrl(existing.thumbnail.cleanBgImageUrl)
+          );
           const shouldRefreshThumb =
-            !hasCustomOverlay ||
-            !curBg ||
-            curBg.startsWith('/src/assets/') ||
-            curBg.includes('i.ytimg.com');
+            !hasCleanSavedBg &&
+            !hasCustomOverlay &&
+            (!curBg || isYouTubeBakedThumbUrl(curBg));
 
           const titleHadShorts = /#shorts\b/i.test(existing.title || '');
           const baseTags =
@@ -1322,6 +1330,7 @@ export default function App() {
       pinnedComment: '',
       thumbnail: {
         bgImageUrl: DEFAULT_THUMBNAIL_BG_URL,
+        cleanBgImageUrl: DEFAULT_THUMBNAIL_BG_URL,
         headline: isShort ? 'WATCH THIS' : 'NEW VIDEO',
         subheadline: isShort ? 'IN 45 SECONDS' : 'FULL GUIDE',
         kicker: isShort ? 'YOUTUBE SHORT' : '16:9 EDITION',
