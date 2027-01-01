@@ -3,6 +3,7 @@ import thumbBgAiWorkflow from './assets/images/thumb_bg_ai_workflow_179593806123
 import thumbBgAudioGear from './assets/images/thumb_bg_audio_gear_1795938060400.jpg';
 import channelAvatarTech from './assets/images/channel_avatar_tech_1795938058741.jpg';
 import channelAvatarDesign from './assets/images/channel_avatar_design_1795938059417.jpg';
+import type { ThumbnailConfig } from './types';
 
 export const DEFAULT_THUMBNAIL_BG_URL = thumbBgStudio;
 export const DEFAULT_CHANNEL_AVATAR_URL = channelAvatarTech;
@@ -132,4 +133,121 @@ export function replaceShortsInTitleWithBrand(
 }
 
 export const stripHashtagsFromTitle = replaceShortsInTitleWithBrand;
+
+const YT_RAW_STILL_RE = /\/(?:hq)?[123]\.(?:jpg|webp)(?:\?|$)/i;
+
+export function isYouTubeBakedThumbUrl(url?: string | null): boolean {
+  const clean = (url || '').trim();
+  if (!clean) return false;
+  if (!/^https?:\/\/[^/]*ytimg\.com\//i.test(clean)) return false;
+  return !YT_RAW_STILL_RE.test(clean);
+}
+
+export function sanitizeThumbnailTextField(value?: string | null): string {
+  const raw = (value || '').replace(/\s+/g, ' ').trim().toUpperCase();
+  if (!raw) return '';
+  const words = raw.split(' ').filter(Boolean);
+  // Collapse immediate word repetitions (e.g. "WATCH WATCH NOW" -> "WATCH NOW")
+  const dedupedWords: string[] = [];
+  for (const w of words) {
+    if (dedupedWords[dedupedWords.length - 1] !== w) {
+      dedupedWords.push(w);
+    }
+  }
+  const joined = dedupedWords.join(' ');
+  // Collapse repeated multi-word halves (e.g. "SAVE THIS SAVE THIS" -> "SAVE THIS")
+  const half = Math.floor(dedupedWords.length / 2);
+  if (
+    dedupedWords.length >= 2 &&
+    dedupedWords.length % 2 === 0 &&
+    dedupedWords.slice(0, half).join(' ') === dedupedWords.slice(half).join(' ')
+  ) {
+    return dedupedWords.slice(0, half).join(' ');
+  }
+  return joined;
+}
+
+export function deduplicateThumbnailTextPackage(input: {
+  kicker?: string;
+  headline?: string;
+  subheadline?: string;
+  ctaText?: string;
+}): {
+  kicker: string;
+  headline: string;
+  subheadline: string;
+  ctaText: string;
+} {
+  let kicker = sanitizeThumbnailTextField(input.kicker);
+  const headline = sanitizeThumbnailTextField(input.headline);
+  let subheadline = sanitizeThumbnailTextField(input.subheadline);
+  let ctaText = sanitizeThumbnailTextField(input.ctaText);
+
+  if (headline) {
+    if (subheadline === headline) {
+      subheadline = '';
+    } else if (subheadline.includes(headline) && subheadline.length > headline.length) {
+      subheadline = subheadline.replace(headline, '').replace(/\s+/g, ' ').trim();
+    }
+    if (kicker === headline || (subheadline && kicker === subheadline)) {
+      kicker = '';
+    } else if (kicker.includes(headline) && kicker.length > headline.length) {
+      kicker = kicker.replace(headline, '').replace(/\s+/g, ' ').trim();
+    }
+  }
+
+  if (kicker && subheadline && kicker === subheadline) {
+    subheadline = '';
+  }
+
+  if (
+    ctaText &&
+    (ctaText === headline || ctaText === subheadline || ctaText === kicker)
+  ) {
+    const fallbackCta =
+      SHORTS_CTA_PRESETS.find(
+        (p) => p !== headline && p !== subheadline && p !== kicker
+      ) || '';
+    ctaText = fallbackCta;
+  }
+
+  return { kicker, headline, subheadline, ctaText };
+}
+
+export function prepareCleanThumbnailOnTextEdit(
+  current: ThumbnailConfig,
+  updates: Partial<ThumbnailConfig>
+): { thumbnail: ThumbnailConfig; swappedBakedBg: boolean } {
+  const next: ThumbnailConfig = {
+    ...current,
+    ...updates,
+  };
+  const hasAnyOverlayText = Boolean(
+    next.headline?.trim() ||
+      next.subheadline?.trim() ||
+      next.kicker?.trim() ||
+      next.ctaText?.trim()
+  );
+
+  if (hasAnyOverlayText && isYouTubeBakedThumbUrl(next.bgImageUrl) && !next.keepYouTubeBg) {
+    const cleanFallback =
+      next.cleanBgImageUrl && !isYouTubeBakedThumbUrl(next.cleanBgImageUrl)
+        ? normalizeAssetUrl(next.cleanBgImageUrl)
+        : DEFAULT_THUMBNAIL_BG_URL;
+    return {
+      swappedBakedBg: true,
+      thumbnail: {
+        ...next,
+        youtubeOriginalBgUrl: next.youtubeOriginalBgUrl || next.bgImageUrl,
+        cleanBgImageUrl: cleanFallback,
+        bgImageUrl: cleanFallback,
+      },
+    };
+  }
+
+  return {
+    swappedBakedBg: false,
+    thumbnail: next,
+  };
+}
 
