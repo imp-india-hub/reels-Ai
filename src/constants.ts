@@ -60,6 +60,15 @@ export const THUMBNAIL_ACCENTS = [
   { name: 'Sky Cobalt', hex: '#38BDF8' },
 ];
 
+export const SHORTS_CTA_PRESETS = [
+  'WATCH NOW',
+  'SAVE THIS',
+  'TRY TODAY',
+  'LEARN HOW',
+  'FULL GUIDE',
+  'COMMENT YES',
+] as const;
+
 export const YOUTUBE_TAG_CHAR_LIMIT = 500;
 export const YOUTUBE_HASHTAG_MAX = 15;
 export const YOUTUBE_TITLE_OPTIMAL_MAX = 60;

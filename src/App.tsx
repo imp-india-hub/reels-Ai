@@ -1330,6 +1330,7 @@ export default function App() {
         scrimOpacity: 58,
         durationLabel: isShort ? '0:45' : '10:00',
         fontScale: 1,
+        ctaText: isShort ? 'WATCH NOW' : '',
         ...(activeChannel.defaultLogoUrl
           ? {
               logoUrl: activeChannel.defaultLogoUrl,
