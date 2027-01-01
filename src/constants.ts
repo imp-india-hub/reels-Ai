@@ -67,3 +67,43 @@ export const YOUTUBE_SHORT_TITLE_OPTIMAL_MAX = 50;
 export const YOUTUBE_TITLE_HARD_MAX = 100;
 export const YOUTUBE_DESCRIPTION_FOLD_CHARS = 150;
 export const YOUTUBE_SHORT_FOLD_CHARS = 100;
+
+export function replaceShortsInTitleWithBrand(
+  rawTitle: string,
+  brandName?: string,
+  maxLen = YOUTUBE_TITLE_HARD_MAX
+): string {
+  const trimmed = (rawTitle || '').trim();
+  if (!trimmed) return '';
+  if (!/#shorts\b/i.test(trimmed)) return trimmed.slice(0, maxLen).trim();
+
+  const stripped = trimmed
+    .replace(/\(\s*#shorts\b\s*\)|\[\s*#shorts\b\s*\]/gi, ' ')
+    .replace(/(?:^|\s*[|\-—:/•]+\s*)#shorts\b(?:\s*[|\-—:/•]+\s*)?/gi, ' ')
+    .replace(/#shorts\b/gi, ' ')
+    .replace(/\s*[|\-—:/•]+\s*$/g, '')
+    .replace(/^\s*[|\-—:/•]+\s*/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+  const cleanBrand = (brandName || '').trim();
+  if (!cleanBrand) {
+    return (stripped || 'Video Update').slice(0, maxLen).trim();
+  }
+  if (!stripped) {
+    return cleanBrand.slice(0, maxLen).trim();
+  }
+  if (stripped.toLowerCase().includes(cleanBrand.toLowerCase())) {
+    return stripped.slice(0, maxLen).trim();
+  }
+  const suffix = ` | ${cleanBrand}`;
+  if (stripped.length + suffix.length <= maxLen) {
+    return `${stripped}${suffix}`;
+  }
+  const available = maxLen - suffix.length;
+  if (available >= 16) {
+    return `${stripped.slice(0, available).trim()}${suffix}`;
+  }
+  return stripped.slice(0, maxLen).trim();
+}
+
