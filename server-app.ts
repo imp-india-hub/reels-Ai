@@ -2107,10 +2107,11 @@ ${
    - Niches: 4-5 targeted sub-niche and audience hashtags
    - Reach: 3-4 high-volume broad discovery hashtags (e.g., #YouTubeShorts, #ViralShorts, broad category hashtags)
 7. pinnedComment: A short, low-friction poll or 1-word answer prompt designed to keep viewers reading comments while the Short loops for extra watch time.
-8. thumbnailHeadline: 1-2 ultra-bold uppercase words (max 14 chars) centered for 9:16 vertical Shorts cover legibility.
+8. thumbnailHeadline: 1-2 ultra-bold uppercase words (max 14 chars) centered inside the 9:16 vertical Shorts safe zone for instant legibility.
 9. thumbnailSubheadline: 2 punchy words (max 16 chars) creating tension with the title.
 10. thumbnailKicker: Short 2-word vertical badge label (max 14 chars).
-11. seoNotes: 3 concise rationales covering 2-second hook retention, Shorts shelf #Shorts indexing, and loop/comment velocity.`
+11. thumbnailCta: High-converting 2-word action CTA pill badge for the 9:16 cover (max 14 chars, uppercase, e.g., "WATCH NOW", "SAVE THIS", "TRY TODAY", "LEARN HOW").
+12. seoNotes: 3 concise rationales covering 2-second hook retention, Shorts shelf #Shorts indexing, and loop/comment velocity.`
     : `1. recommendedTitle: High-CTR, natural, curiosity/value-driven 16:9 search & browse title strictly <= 60 characters (never put #Shorts in the title; include ${brandHashtag} where applicable/natural for brand discovery).
 2. altTitles: 3 distinct A/B test title variations (each <= 65 chars, NEVER including #Shorts; include ${brandHashtag} in 1-2 variations where applicable).
 3. seoDescription: A compelling YouTube description whose first 150 characters hook the viewer AND front-load the primary search keyword naturally. Include 2 crisp paragraphs explaining what viewers will gain plus a natural subscribe/comment CTA. Do NOT include chapter timestamps inside seoDescription (return chapters separately).
@@ -2125,7 +2126,8 @@ ${
 8. thumbnailHeadline: 2-3 punchy uppercase words (max 18 chars) that complement (never repeat verbatim) the title for a 1280x720 16:9 thumbnail.
 9. thumbnailSubheadline: 2-3 supporting words (max 20 chars).
 10. thumbnailKicker: Short 2-word context label (max 16 chars).
-11. seoNotes: 3 concise, actionable rationales explaining the search keyword placement, 16:9 CTR curiosity gap, and retention chapter flow.`
+11. thumbnailCta: Crisp 2-word action CTA pill badge for the cover (max 14 chars, uppercase, e.g., "FULL GUIDE", "WATCH NOW", "STEP BY STEP").
+12. seoNotes: 3 concise, actionable rationales explaining the search keyword placement, 16:9 CTR curiosity gap, and retention chapter flow.`
 }`;
 
       const response = await generateContentWithFallback(ai, {
@@ -2155,6 +2157,7 @@ ${
               thumbnailHeadline: { type: Type.STRING },
               thumbnailSubheadline: { type: Type.STRING },
               thumbnailKicker: { type: Type.STRING },
+              thumbnailCta: { type: Type.STRING },
               seoNotes: { type: Type.ARRAY, items: { type: Type.STRING } },
             },
             required: [
@@ -2168,6 +2171,7 @@ ${
               'thumbnailHeadline',
               'thumbnailSubheadline',
               'thumbnailKicker',
+              'thumbnailCta',
               'seoNotes',
             ],
           },
@@ -2474,11 +2478,12 @@ Return a JSON object with:
   // AI Route 3: Thumbnail CTR Critique & Hook Variants
   app.post('/api/ai/thumbnail-critique', async (req: Request, res: Response) => {
     try {
-      const { title, headline, subheadline, kicker, niche, format } = req.body as {
+      const { title, headline, subheadline, kicker, ctaText, niche, format } = req.body as {
         title: string;
         headline: string;
         subheadline: string;
         kicker: string;
+        ctaText?: string;
         niche?: string;
         format?: 'long_form' | 'short';
       };
@@ -2488,23 +2493,24 @@ Return a JSON object with:
       const response = await generateContentWithFallback(ai, {
         contents: `Evaluate this ${
           isShort ? '9:16 YouTube Short vertical cover' : '16:9 YouTube video thumbnail'
-        } packaging for click-through rate (CTR) and mobile legibility:
+        } packaging for click-through rate (CTR), CTA clarity, and mobile legibility:
 Niche: ${niche || 'Creator'}
-Format: ${isShort ? '9:16 YouTube Short (1080x1920 vertical safe zone)' : '16:9 Landscape Video (1280x720)'}
+Format: ${isShort ? '9:16 YouTube Short (1080x1920 vertical safe zone: clear Top 10%, Bottom 22%, Lower-Right 16%)' : '16:9 Landscape Video (1280x720)'}
 Video Title: "${title}"
 Thumbnail Kicker: "${kicker}"
 Thumbnail Headline: "${headline}"
 Thumbnail Subheadline: "${subheadline}"
+Thumbnail CTA Badge: "${ctaText || '(none)'}"
 
-Check whether the cover/thumbnail creates a curiosity gap instead of repeating the title word-for-word, and whether the text is short enough to read ${
+Check whether the cover/thumbnail creates a curiosity gap instead of repeating the title word-for-word, has a strong 2-word action CTA pill, and whether the text is short enough to read ${
           isShort
-            ? 'inside a narrow vertical Shorts shelf card (~120px wide) without colliding with Shorts UI overlays'
+            ? 'inside a narrow vertical Shorts shelf card (~120px wide) cleanly centered inside the 9:16 safe zone without colliding with Shorts UI overlays'
             : 'at mobile browse feed width (~160px wide)'
         }.
 Return JSON with:
-- "verdict": 2-sentence critique of the title + visual packaging
+- "verdict": 2-sentence critique of the title + visual packaging + CTA impact
 - "improvements": 3 concrete actionable tweaks
-- "variants": 3 punchier 2-3 word headline + subheadline alternatives`,
+- "variants": 3 punchier cover alternatives, each with uppercase "kicker" (1-2 words), "headline" (1-3 words), "subheadline" (2 words), "ctaText" (2-word CTA pill like "WATCH NOW" / "SAVE THIS" / "TRY TODAY"), and "angle" (short rationale)`,
         config: {
           responseMimeType: 'application/json',
           responseSchema: {
@@ -2517,11 +2523,13 @@ Return JSON with:
                 items: {
                   type: Type.OBJECT,
                   properties: {
+                    kicker: { type: Type.STRING },
                     headline: { type: Type.STRING },
                     subheadline: { type: Type.STRING },
+                    ctaText: { type: Type.STRING },
                     angle: { type: Type.STRING },
                   },
-                  required: ['headline', 'subheadline', 'angle'],
+                  required: ['kicker', 'headline', 'subheadline', 'ctaText', 'angle'],
                 },
               },
             },
