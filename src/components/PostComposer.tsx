@@ -31,6 +31,7 @@ import type {
   YouTubePrivacyStatus,
 } from '../types';
 import {
+  replaceShortsInTitleWithBrand,
   YOUTUBE_DESCRIPTION_FOLD_CHARS,
   YOUTUBE_HASHTAG_MAX,
   YOUTUBE_SHORT_FOLD_CHARS,
@@ -401,7 +402,7 @@ export const PostComposer: React.FC<PostComposerProps> = ({
     if (nextFormat === selectedPost.format) return;
     let nextHashtags = [...selectedPost.hashtags];
     if (nextFormat === 'short' && !nextHashtags.some((h) => h.toLowerCase() === '#shorts')) {
-      nextHashtags = ['#Shorts', ...nextHashtags].slice(0, 5);
+      nextHashtags = ['#Shorts', ...nextHashtags].slice(0, YOUTUBE_HASHTAG_MAX);
     }
     const nextDuration =
       nextFormat === 'short' && selectedPost.thumbnail.durationLabel === '10:00'
@@ -904,8 +905,13 @@ export const PostComposer: React.FC<PostComposerProps> = ({
       });
       const nextPost: VideoPost = {
         ...selectedPost,
-        title: data.recommendedTitle || selectedPost.title,
-        altTitles: Array.isArray(data.altTitles) ? data.altTitles : selectedPost.altTitles,
+        title: replaceShortsInTitleWithBrand(
+          data.recommendedTitle || selectedPost.title,
+          channel.name
+        ),
+        altTitles: Array.isArray(data.altTitles)
+          ? data.altTitles.map((t) => replaceShortsInTitleWithBrand(t, channel.name))
+          : selectedPost.altTitles,
         description: data.seoDescription || selectedPost.description,
         chapters: Array.isArray(data.chapters) ? data.chapters : selectedPost.chapters,
         tags: Array.isArray(data.tags) ? data.tags : selectedPost.tags,
@@ -1476,6 +1482,43 @@ export const PostComposer: React.FC<PostComposerProps> = ({
                 onChange={(e) => updateField('title', e.target.value)}
                 className="mt-2 w-full rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 focus:border-slate-400 focus:outline-none"
               />
+              {/#shorts\b/i.test(selectedPost.title) && (
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  <span>
+                    Title contains <span className="font-mono font-semibold">#Shorts</span>. Use
+                    your brand/page name (<span className="font-semibold">{channel.name}</span>)
+                    in the title instead and keep <span className="font-mono">#Shorts</span> in
+                    hashtags.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextTitle = replaceShortsInTitleWithBrand(
+                        selectedPost.title,
+                        channel.name
+                      );
+                      const nextHashtags =
+                        isShort &&
+                        !selectedPost.hashtags.some(
+                          (h) => h.toLowerCase() === '#shorts'
+                        )
+                          ? ['#Shorts', ...selectedPost.hashtags].slice(
+                              0,
+                              YOUTUBE_HASHTAG_MAX
+                            )
+                          : selectedPost.hashtags;
+                      void onSavePost({
+                        ...selectedPost,
+                        title: nextTitle,
+                        hashtags: nextHashtags,
+                      });
+                    }}
+                    className="rounded-md bg-amber-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-800 whitespace-nowrap"
+                  >
+                    Use {channel.name} instead
+                  </button>
+                </div>
+              )}
 
               {selectedPost.altTitles.length > 0 && (
                 <div className="mt-3 space-y-1.5">
