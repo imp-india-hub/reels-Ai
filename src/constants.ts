@@ -68,6 +68,17 @@ export const YOUTUBE_TITLE_HARD_MAX = 100;
 export const YOUTUBE_DESCRIPTION_FOLD_CHARS = 150;
 export const YOUTUBE_SHORT_FOLD_CHARS = 100;
 
+export function formatBrandHashtag(brandName?: string | null): string {
+  const cleaned = (brandName || '')
+    .trim()
+    .replace(/^[@#]+/, '')
+    .split(/[^\p{L}\p{N}_]+/u)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join('');
+  return cleaned ? `#${cleaned}` : '';
+}
+
 export function replaceShortsInTitleWithBrand(
   rawTitle: string,
   brandName?: string,
@@ -75,35 +86,41 @@ export function replaceShortsInTitleWithBrand(
 ): string {
   const trimmed = (rawTitle || '').trim();
   if (!trimmed) return '';
-  if (!/#shorts\b/i.test(trimmed)) return trimmed.slice(0, maxLen).trim();
+  if (!/(?:^|[\s(\[|\-—:/•,])#shorts\b/i.test(trimmed)) {
+    return trimmed.slice(0, maxLen).trim();
+  }
 
   const stripped = trimmed
     .replace(/\(\s*#shorts\b\s*\)|\[\s*#shorts\b\s*\]/gi, ' ')
     .replace(/(?:^|\s*[|\-—:/•]+\s*)#shorts\b(?:\s*[|\-—:/•]+\s*)?/gi, ' ')
-    .replace(/#shorts\b/gi, ' ')
+    .replace(/(^|\s)#shorts\b/gi, '$1')
     .replace(/\s*[|\-—:/•]+\s*$/g, '')
     .replace(/^\s*[|\-—:/•]+\s*/g, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
 
-  const cleanBrand = (brandName || '').trim();
-  if (!cleanBrand) {
-    return (stripped || 'Video Update').slice(0, maxLen).trim();
-  }
+  const brandTag = formatBrandHashtag(brandName);
   if (!stripped) {
-    return cleanBrand.slice(0, maxLen).trim();
+    return (brandTag || (brandName || '').trim() || 'Video Update')
+      .slice(0, maxLen)
+      .trim();
   }
-  if (stripped.toLowerCase().includes(cleanBrand.toLowerCase())) {
-    return stripped.slice(0, maxLen).trim();
-  }
-  const suffix = ` | ${cleanBrand}`;
-  if (stripped.length + suffix.length <= maxLen) {
-    return `${stripped}${suffix}`;
-  }
-  const available = maxLen - suffix.length;
-  if (available >= 16) {
-    return `${stripped.slice(0, available).trim()}${suffix}`;
+  if (
+    brandTag &&
+    !stripped.toLowerCase().includes(brandTag.toLowerCase()) &&
+    !(brandName && stripped.toLowerCase().includes(brandName.trim().toLowerCase()))
+  ) {
+    const suffix = ` ${brandTag}`;
+    if (stripped.length + suffix.length <= maxLen) {
+      return `${stripped}${suffix}`;
+    }
+    const available = maxLen - suffix.length;
+    if (available >= 16) {
+      return `${stripped.slice(0, available).trim()}${suffix}`;
+    }
   }
   return stripped.slice(0, maxLen).trim();
 }
+
+export const stripHashtagsFromTitle = replaceShortsInTitleWithBrand;
 
