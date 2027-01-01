@@ -81,6 +81,7 @@ import {
   DEFAULT_CHANNEL_AVATAR_URL,
   DEFAULT_THUMBNAIL_BG_URL,
   normalizeAssetUrl,
+  replaceShortsInTitleWithBrand,
 } from './constants';
 
 const LEGACY_WORKSPACE_STORAGE_KEY = 'tubepilot_workspace_v1';
@@ -134,7 +135,22 @@ function readLocalWorkspace(uid: string): WorkspaceData | null {
     if (!uid) return null;
     const raw = window.localStorage.getItem(`${WORKSPACE_STORAGE_PREFIX}${uid}`);
     if (!raw) return null;
-    return sanitizeOwnedWorkspace(JSON.parse(raw) as WorkspaceData);
+    const parsed = sanitizeOwnedWorkspace(JSON.parse(raw) as WorkspaceData);
+    const channelById = new Map(parsed.channels.map((c) => [c.id, c]));
+    return {
+      ...parsed,
+      posts: parsed.posts.map((p) =>
+        /#shorts\b/i.test(p.title || '')
+          ? {
+              ...p,
+              title: replaceShortsInTitleWithBrand(
+                p.title,
+                channelById.get(p.channelId)?.name
+              ),
+            }
+          : p
+      ),
+    };
   } catch {
     // Ignore storage errors
   }
@@ -347,8 +363,15 @@ export default function App() {
 
           return {
             ...existing,
+            title: /#shorts\b/i.test(existing.title)
+              ? replaceShortsInTitleWithBrand(existing.title, cleanImported.name)
+              : existing.title,
             privacyStatus: live.privacyStatus ?? existing.privacyStatus,
             status: live.status ?? existing.status,
+            hashtags:
+              existing.hashtags && existing.hashtags.length > 0
+                ? existing.hashtags
+                : live.hashtags,
             thumbnail: shouldRefreshThumb
               ? {
                   ...existing.thumbnail,
@@ -507,6 +530,7 @@ export default function App() {
                   channel: ch,
                   importVideos: true,
                   ownershipType: 'self',
+                  maxVideos: 100,
                 }),
               });
               mergeImportedChannel(
@@ -849,6 +873,7 @@ export default function App() {
                 channel: selectedChannel,
                 importVideos: true,
                 ownershipType: 'self',
+                maxVideos: 100,
               }),
             });
             mergeImportedChannel(
@@ -931,6 +956,66 @@ export default function App() {
     syncLiveYouTubeChannels,
     handleReconnectYouTube,
   ]);
+
+  const handleSyncAllChannelVideos = useCallback(
+    async (targetChannel: YouTubeChannel) => {
+      if (!targetChannel.youtubeChannelId) return null;
+      setErrorMsg(null);
+      const token =
+        getAccessTokenForChannel(targetChannel.youtubeChannelId) ||
+        accessToken ||
+        (await trySilentYouTubeAuth(authUser?.email));
+      if (!token) {
+        await handleReconnectYouTube();
+        return null;
+      }
+      const allToks = getAllAccessTokens();
+      const imported = await safeFetchJson<{
+        channel: YouTubeChannel;
+        importedPosts?: VideoPost[];
+        totalYouTubeVideos?: number | null;
+        hasMoreVideos?: boolean;
+      }>('/api/youtube/import-channel', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-YouTube-Token': token,
+          'X-YouTube-Tokens': JSON.stringify(
+            allToks.length > 0 ? allToks : [token]
+          ),
+        },
+        body: JSON.stringify({
+          channel: {
+            youtubeChannelId: targetChannel.youtubeChannelId,
+            name: targetChannel.name,
+            handle: targetChannel.handle,
+            description: targetChannel.niche || '',
+            avatarUrl: targetChannel.avatarUrl,
+            subscriberCount: targetChannel.subscriberCount,
+            isOwnedByUser: Boolean(targetChannel.isAuthorizedOwned),
+          },
+          importVideos: true,
+          ownershipType: targetChannel.ownershipType || 'self',
+          maxVideos: 300,
+        }),
+      });
+      const syncedPosts = Array.isArray(imported.importedPosts)
+        ? imported.importedPosts
+        : [];
+      mergeImportedChannel(imported.channel, syncedPosts);
+      return {
+        syncedCount: syncedPosts.length,
+        totalYouTubeVideos: imported.totalYouTubeVideos ?? null,
+        hasMoreVideos: Boolean(imported.hasMoreVideos),
+      };
+    },
+    [
+      accessToken,
+      authUser?.email,
+      handleReconnectYouTube,
+      mergeImportedChannel,
+    ]
+  );
 
   const handleSignOut = async () => {
     await logout();
@@ -2098,6 +2183,11 @@ export default function App() {
                   onUpdateStatus={handleUpdateStatus}
                   onDeletePost={handleDeletePost}
                   onOpenChannelSettings={() => setActiveTab('settings')}
+                  onSyncAllVideos={
+                    activeChannel.youtubeChannelId && !temporaryPreview
+                      ? () => handleSyncAllChannelVideos(activeChannel)
+                      : undefined
+                  }
                 />
               )}
 
